@@ -1002,11 +1002,16 @@ export class ContentViewPool {
         
         // Load the article
         try {
+            const webContentsId = view.webContentsId
             await view.load(url, articleId, feedId, settings, isMobileUserAgentEnabled(), articleIndex)
             
             // IMPORTANT: Check if this view is still the active one!
             // User may have navigated to another article while we were loading
-            if (this.activeViewId !== view.id) {
+            if (
+                this.activeViewId !== view.id ||
+                view.webContentsId !== webContentsId ||
+                view.articleId !== articleId
+            ) {
                 // console.log(`[ContentViewPool] Load complete for ${view.id}, but ${this.activeViewId} is now active - not showing`)
                 return true  // Load was successful, just not shown
             }
@@ -3326,11 +3331,16 @@ export class ContentViewPool {
             return active?.getWebContents()?.getURL() ?? ""
         })
         
-        // Clear (load about:blank)
+        // Clear the active view and its cached article state
         ipcMain.on("cvp-clear", () => {
             const active = this.getActiveView()
             if (active) {
-                active.getWebContents()?.loadURL("about:blank")
+                this.cancelPrefetch()
+                active.recycle()
+                this.activeViewId = null
+                this.currentArticleId = null
+                this.currentArticleIndex = -1
+                this.updateWebContentsMapping()
             }
         })
         

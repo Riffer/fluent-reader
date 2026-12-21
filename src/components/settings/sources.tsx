@@ -35,6 +35,7 @@ const isExternalService = (source: RSSSource): boolean => {
 type SourcesTabProps = {
     sources: SourceState
     serviceOn: boolean
+    serverSubscriptionAvailable: boolean
     sids: number[]
     acknowledgeSIDs: () => void
     addSource: (url: string) => Promise<number>
@@ -332,7 +333,7 @@ class SourcesTab extends React.Component<SourcesTabProps, SourcesTabState> {
         <div className="tab-body">
             {this.props.serviceOn && (
                 <MessageBar messageBarType={MessageBarType.info}>
-                    {intl.get("sources.serviceWarning")}
+                    {intl.get(this.props.serverSubscriptionAvailable ? "sources.serverOptionalWarning" : "sources.serviceWarning")}
                 </MessageBar>
             )}
             <Label>{intl.get("sources.opmlFile")}</Label>

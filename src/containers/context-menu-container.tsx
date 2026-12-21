@@ -25,7 +25,8 @@ import {
 } from "../scripts/models/page"
 import { ViewType, ViewConfigs } from "../schema-types"
 import { FilterType } from "../scripts/models/feed"
-import { addSource, updateSourceDone, RSSSource } from "../scripts/models/source"
+import { updateSourceDone, RSSSource } from "../scripts/models/source"
+import { addSourceWithPrompt } from "../scripts/models/service"
 import { removeSourceFromGroup } from "../scripts/models/group"
 
 const getContext = (state: RootState) => state.app.contextMenu
@@ -118,7 +119,7 @@ const mapDispatchToProps = dispatch => {
         fetchItems: (sids: number[]) => dispatch(fetchItems(false, sids)),
         settings: (sids: number[]) => dispatch(toggleSettings(true, sids)),
         close: () => dispatch(closeContextMenu()),
-        subscribeFeed: (url: string, name?: string) => dispatch(addSource(url, name)),
+        subscribeFeed: (url: string, name?: string) => dispatch(addSourceWithPrompt(url, name)),
         removeFromGroup: (groupIndex: number, sids: number[]) => dispatch(removeSourceFromGroup(groupIndex, sids)),
         updateSourceState: (source: RSSSource) => dispatch(updateSourceDone(source)),
     }

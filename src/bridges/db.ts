@@ -118,6 +118,9 @@ const dbBridge = {
         
         getCount: (sourceId?: number, unreadOnly?: boolean): Promise<number> => 
             ipcRenderer.invoke("db:items:getCount", sourceId, unreadOnly),
+
+        getSize: (): Promise<number> =>
+            ipcRenderer.invoke("db:items:getSize"),
         
         insert: (item: Omit<ItemRow, "_id">): Promise<number> => 
             ipcRenderer.invoke("db:items:insert", item),
@@ -193,6 +196,9 @@ const dbBridge = {
     
     getStats: (): Promise<DbStats> => 
         ipcRenderer.invoke("db:getStats"),
+
+    restore: (sources: SourceRow[], items: ItemRow[]): Promise<void> =>
+        ipcRenderer.invoke("db:restore", sources, items),
     
     // Database management
     clearAll: (): Promise<void> =>

@@ -1,3 +1,4 @@
+import intl from "react-intl-universal"
 import { SourceRow } from "../../bridges/db"
 import { SyncService, ServiceConfigs } from "../../schema-types"
 import { AppThunk, ActionStatus } from "../utils"
@@ -9,21 +10,31 @@ import {
     RSSSource,
     insertSource,
     addSourceSuccess,
+    addSourceRequest,
+    addSourceFailure,
+    addSource,
+    SourceOpenTarget,
     updateSource,
     updateFavicon,
 } from "./source"
-import { createSourceGroup, addSourceToGroup } from "./group"
+import {
+    createSourceGroup,
+    addSourceToGroup,
+    removeSourceFromGroup,
+    snapshotGroupChanges,
+    canApplyServerGroup,
+} from "./group"
 
 import { feverServiceHooks } from "./services/fever"
 import { feedbinServiceHooks } from "./services/feedbin"
-import { gReaderServiceHooks } from "./services/greader"
+import { gReaderServiceHooks, GReaderConfigs } from "./services/greader"
 import { minifluxServiceHooks } from "./services/miniflux"
 import { nextcloudServiceHooks } from "./services/nextcloud"
 
 export interface ServiceHooks {
     authenticate?: (configs: ServiceConfigs) => Promise<boolean>
     reauthenticate?: (configs: ServiceConfigs) => Promise<ServiceConfigs>
-    updateSources?: () => AppThunk<Promise<[RSSSource[], Map<string, string>]>>
+    updateSources?: () => AppThunk<Promise<[RSSSource[], Map<string, string | null>]>>
     fetchItems?: () => AppThunk<Promise<[RSSItem[], ServiceConfigs]>>
     syncItems?: () => AppThunk<Promise<[Set<string>, Set<string>]>>
     markRead?: (item: RSSItem) => AppThunk
@@ -35,6 +46,8 @@ export interface ServiceHooks {
     ) => AppThunk<Promise<void>>
     star?: (item: RSSItem) => AppThunk
     unstar?: (item: RSSItem) => AppThunk
+    subscribeSource?: (url: string) => AppThunk<Promise<RSSSource>>
+    setSourceGroup?: (serviceRef: string, group: string | null, previous: string | null) => AppThunk<Promise<void>>
 }
 
 export function getServiceHooksFromType(type: SyncService): ServiceHooks {
@@ -102,11 +115,133 @@ function reauthenticate(hooks: ServiceHooks): AppThunk<Promise<void>> {
     }
 }
 
+export function confirmServerSubscription(importing = false): AppThunk<Promise<boolean>> {
+    return async (_, getState) => {
+        if (getState().service.type !== SyncService.GReader) return false
+        return window.utils.showMessageBox(
+            intl.get("sources.serverSubscribeTitle"),
+            intl.get(importing ? "sources.serverImportPrompt" : "sources.serverSubscribePrompt"),
+            intl.get("sources.serverSubscribeYes"),
+            intl.get("sources.serverSubscribeNo"),
+            true,
+            "question"
+        )
+    }
+}
+
+export function addServiceSource(
+    url: string,
+    name: string = null,
+    batch = false,
+    openTarget: SourceOpenTarget = null,
+    defaultZoom = 0,
+    mobileMode = false,
+    persistCookies = false
+): AppThunk<Promise<number>> {
+    return async (dispatch, getState) => {
+        dispatch(addSourceRequest(batch))
+        let serverSubscriptionCreated = false
+        try {
+            if (!getState().app.sourceInit) throw new Error("Sources not initialized.")
+            if (await window.db.sources.getByUrl(url)) throw new Error(intl.get("sources.exist"))
+            const hooks = dispatch(getServiceHooks())
+            if (!hooks.subscribeSource || getState().service.type !== SyncService.GReader) {
+                throw new Error(intl.get("service.failure"))
+            }
+            if (hooks.reauthenticate) await dispatch(reauthenticate(hooks))
+            const source = await dispatch(hooks.subscribeSource(url))
+            serverSubscriptionCreated = true
+            if (source.url !== url && await window.db.sources.getByUrl(source.url)) {
+                throw new Error(intl.get("sources.exist"))
+            }
+            source.name = name || source.name || intl.get("sources.untitled")
+            source.openTarget = openTarget ?? SourceOpenTarget.Local
+            source.defaultZoom = defaultZoom
+            source.mobileMode = mobileMode
+            source.persistCookies = persistCookies
+            const inserted = await dispatch(insertSource(source))
+            inserted.unreadCount = 0
+            dispatch(addSourceSuccess(inserted, batch))
+            window.settings.saveGroups(getState().groups)
+            dispatch(updateFavicon([inserted.sid])).catch(error => {
+                console.error("[service] Could not update source icon:", error)
+            })
+            return inserted.sid
+        } catch (error) {
+            const reported = serverSubscriptionCreated
+                ? new Error(`${intl.get("sources.serverSavedLocallyFailed")}\n${String(error)}`)
+                : error
+            dispatch(addSourceFailure(reported, batch))
+            if (!batch) {
+                window.utils.showErrorBox(intl.get("sources.errorAdd"), String(reported), intl.get("context.copy"))
+            }
+            throw reported
+        }
+    }
+}
+
+export function addSourceWithPrompt(url: string, name: string = null): AppThunk<Promise<number>> {
+    return async dispatch => {
+        let upload: boolean
+        try {
+            upload = await dispatch(confirmServerSubscription())
+        } catch (error) {
+            window.utils.showErrorBox(intl.get("sources.errorAdd"), String(error), intl.get("context.copy"))
+            throw error
+        }
+        if (!upload) return dispatch(addSource(url, name))
+        const sid = await dispatch(addServiceSource(url, name))
+        await dispatch(syncWithService())
+        return sid
+    }
+}
+
+export function updateServiceSourceGroup(
+    source: RSSSource,
+    group: string | null,
+    previous: string | null,
+    expectedService: ServiceConfigs
+): AppThunk<Promise<void>> {
+    return async (dispatch, getState) => {
+        const current = getState().service as GReaderConfigs
+        const expected = expectedService as GReaderConfigs
+        if (current.type !== SyncService.GReader || current.endpoint !== expected.endpoint || current.username !== expected.username) {
+            throw new Error(intl.get("sources.serverServiceChanged"))
+        }
+        if (!source.serviceRef || source.serviceRef === "p2p-shared") throw new Error(intl.get("service.failure"))
+        const hooks = dispatch(getServiceHooks())
+        if (!hooks.setSourceGroup) throw new Error(intl.get("service.failure"))
+        if (hooks.reauthenticate) await dispatch(reauthenticate(hooks))
+        await dispatch(hooks.setSourceGroup(source.serviceRef, group, previous))
+    }
+}
+
+let latestGReaderSourcesRequest = 0
+
 function updateSources(
     hook: ServiceHooks["updateSources"]
 ): AppThunk<Promise<void>> {
     return async (dispatch, getState) => {
+        const initialState = getState()
+        const initialService = { ...initialState.service } as GReaderConfigs
+        const requestId = initialService.type === SyncService.GReader
+            ? ++latestGReaderSourcesRequest
+            : null
+        const initialSources = new Map<string, number>()
+        for (const source of Object.values(initialState.sources)) {
+            if (source.serviceRef) initialSources.set(source.serviceRef, source.sid)
+        }
+        const groupChanges = snapshotGroupChanges()
         const [sources, groupsMap] = await dispatch(hook())
+        if (initialService.type === SyncService.GReader) {
+            const currentService = getState().service as GReaderConfigs
+            if (currentService.type !== initialService.type ||
+                currentService.endpoint !== initialService.endpoint ||
+                currentService.username !== initialService.username) {
+                throw new Error(intl.get("sources.serverServiceChanged"))
+            }
+            if (requestId !== latestGReaderSourcesRequest) return
+        }
         const existing = new Map<string, RSSSource>()
         for (let source of Object.values(getState().sources)) {
             if (source.serviceRef) {
@@ -116,11 +251,26 @@ function updateSources(
         const forceSettings = () => {
             if (!getState().app.settings.saving) dispatch(saveSettings())
         }
-        let promises = sources.map(async s => {
+        const sourcesByUrl = new Map<string, RSSSource>()
+        for (const source of sources) {
+            const previous = sourcesByUrl.get(source.url)
+            if (!previous) {
+                sourcesByUrl.set(source.url, source)
+            } else if (previous.serviceRef !== source.serviceRef) {
+                console.warn(
+                    `[service] Multiple subscriptions have the same URL; only one can be synchronized: ${source.url}`
+                )
+                if (existing.has(source.serviceRef)) {
+                    sourcesByUrl.set(source.url, source)
+                }
+            }
+        }
+        const sourcesResults: RSSSource[] = []
+        for (const s of sourcesByUrl.values()) {
             if (existing.has(s.serviceRef)) {
                 const doc = existing.get(s.serviceRef)
                 existing.delete(s.serviceRef)
-                return doc
+                sourcesResults.push(doc)
             } else {
                 // Use SQLite to check if source exists by URL
                 const existingRow = await window.db.sources.getByUrl(s.url)
@@ -132,7 +282,11 @@ function updateSources(
                     dispatch(addSourceSuccess(inserted, true))
                     window.settings.saveGroups(getState().groups)
                     dispatch(updateFavicon([inserted.sid]))
-                    return inserted
+                    sourcesResults.push(inserted)
+                } else if (!existingRow.serviceRef) {
+                    console.warn(
+                        `[service] Keeping local feed instead of synchronizing the server subscription: ${s.url}`
+                    )
                 } else if (existingRow.serviceRef !== s.serviceRef) {
                     // Mark an existing source as remote and remove all items
                     // Convert row to RSSSource
@@ -157,10 +311,11 @@ function updateSources(
                     await dispatch(updateSource(doc))
                     // Delete items using SQLite
                     await window.db.items.deleteBySource(doc.sid)
-                    return doc
+                    existing.delete(existingRow.serviceRef)
+                    sourcesResults.push(doc)
                 } else {
                     // Convert existing row to RSSSource
-                    return {
+                    sourcesResults.push({
                         sid: existingRow.sid,
                         url: existingRow.url,
                         iconurl: existingRow.iconurl ?? undefined,
@@ -176,30 +331,42 @@ function updateSources(
                         mobileMode: existingRow.mobileMode === 1,
                         persistCookies: existingRow.persistCookies === 1,
                         unreadCount: 0
-                    } as RSSSource
+                    } as RSSSource)
                 }
             }
-        })
+        }
         for (let [_, source] of existing) {
             // Delete sources removed from the service side
+            if (initialSources.get(source.serviceRef) !== source.sid ||
+                !canApplyServerGroup(source.sid, groupChanges) ||
+                getState().sources[source.sid]?.serviceRef !== source.serviceRef) continue
             forceSettings()
-            promises.push(dispatch(deleteSource(source, true)).then(() => null))
+            await dispatch(deleteSource(source, true))
         }
-        let sourcesResults = (await Promise.all(promises)).filter(s => s)
         if (groupsMap) {
-            // Add sources to imported groups
-            forceSettings()
             for (let source of sourcesResults) {
-                if (groupsMap.has(source.serviceRef)) {
-                    const gid = dispatch(
-                        createSourceGroup(groupsMap.get(source.serviceRef))
-                    )
-                    dispatch(addSourceToGroup(gid, source.sid))
+                if (!groupsMap.has(source.serviceRef) || !canApplyServerGroup(source.sid, groupChanges)) continue
+                const current = getState().sources[source.sid]
+                if (!current || current.serviceRef !== source.serviceRef) continue
+                const groups = getState().groups
+                const index = groups.findIndex(g => g.isMultiple && g.sids.includes(source.sid))
+                const oldGroup = index >= 0 ? groups[index].name : null
+                const newGroup = groupsMap.get(source.serviceRef)
+                if (oldGroup === newGroup) continue
+                forceSettings()
+                if (newGroup) {
+                    const gid = dispatch(createSourceGroup(newGroup))
+                    dispatch(addSourceToGroup(gid, source.sid, false))
+                } else if (index >= 0) {
+                    dispatch(removeSourceFromGroup(index, [source.sid], false))
                 }
             }
             const configs = getState().service
-            delete configs.importGroups
-            dispatch(saveServiceConfigs(configs))
+            if (configs.importGroups) {
+                forceSettings()
+                delete configs.importGroups
+                dispatch(saveServiceConfigs(configs))
+            }
         }
     }
 }

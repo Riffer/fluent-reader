@@ -39,6 +39,21 @@ The repo of the mobile version of this app [can be found here](https://github.co
 - Hide, mark as read, or star articles automatically as they arrive with regular expression rules.
 - Fetch articles in the background and send push notifications.
 
+When a local feed has the same URL as a service subscription, the local feed
+and its articles are kept and the matching service subscription is not synced.
+When using a Google Reader-compatible service, you can choose to add new feeds
+or OPML imports to the server instead. Group membership of server-managed feeds
+is synchronized in both directions. Server membership takes priority except
+while a local change is being sent.
+Removing a feed from a group moves it to the server's default category. If a
+group update fails, the local change is kept and an error is shown.
+
+Automatic migration from the old Lovefield and NeDB databases is no longer
+available. Before upgrading an installation that still uses them, export a
+`.frdata` backup with an older version and restore it in the current version.
+Backups containing NeDB data must first be restored and re-exported with an
+older version that produces Lovefield-format backups.
+
 Support for other RSS services are [under fundraising](https://github.com/yang991178/fluent-reader/issues/23). 
 
 ## Development
@@ -76,7 +91,7 @@ npm run package-win
 - [React](https://github.com/facebook/react)
 - [Redux](https://github.com/reduxjs/redux)
 - [Fluent UI](https://github.com/microsoft/fluentui)
-- [Lovefield](https://github.com/google/lovefield)
+- [SQLite](https://www.sqlite.org/)
 - [Article Extractor](https://github.com/nicyuvi/article-extractor)
 
 ### License

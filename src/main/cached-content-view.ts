@@ -423,6 +423,7 @@ export class CachedContentView {
         
         // Reset visibility state (start off-screen)
         this._isOffScreen = true
+        this._isAtRenderPosition = false
     }
     
     // ========== Navigation ==========
@@ -510,6 +511,11 @@ export class CachedContentView {
                 cleanup()
                 resolve()
             }
+
+            const onDestroyed = () => {
+                cleanup()
+                resolve()
+            }
             
             // Handler for load failure
             const onDidFailLoad = (event: Electron.Event, errorCode: number, errorDescription: string, validatedURL: string, isMainFrame: boolean) => {
@@ -528,14 +534,21 @@ export class CachedContentView {
                 clearTimeout(timeout)
                 wc.removeListener('dom-ready', onDomReady)
                 wc.removeListener('did-fail-load', onDidFailLoad)
+                wc.removeListener('destroyed', onDestroyed)
             }
             
             // Register listeners
             wc.once('dom-ready', onDomReady)
             wc.on('did-fail-load', onDidFailLoad)
+            wc.once('destroyed', onDestroyed)
             
             // Start the navigation
             wc.loadURL(url).catch((err: any) => {
+                if (wc.isDestroyed()) {
+                    cleanup()
+                    resolve()
+                    return
+                }
                 // Ignore aborted navigations (user navigated away)
                 // ERR_ABORTED can come as err.code === "ERR_ABORTED" or err.errno === -3
                 const isAborted = err.code === "ERR_ABORTED" || err.errno === -3
@@ -745,6 +758,7 @@ export class CachedContentView {
             if (visible) {
                 // Move on-screen with provided bounds
                 this._isOffScreen = false
+                this._isAtRenderPosition = false
                 if (bounds) {
                     // console.log(`[CachedContentView:${this.id}] Applying bounds: ${bounds.width}x${bounds.height}@${bounds.x},${bounds.y}`)
                     this._view.setBounds(bounds)

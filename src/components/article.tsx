@@ -149,6 +149,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
     // ContentView references and cleanup
     private contentViewPlaceholderRef: HTMLDivElement | null = null
     private contentViewCleanup: (() => void)[] = []
+    private zoomListenerCleanup: (() => void) | null = null
     private resizeObserver: ResizeObserver | null = null
     private contentViewHiddenForMenu: boolean = false  // Track if we hid ContentView for menu access
     private contentViewCurrentUrl: string | null = null  // Track current URL to avoid double navigation
@@ -299,7 +300,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
         // We REQUIRE feedId to match current source before updating Redux.
         // Events without feedId (e.g., from legacy preload) only update local UI state.
         if ((window as any).ipcRenderer) {
-            (window as any).ipcRenderer.on('content-view-zoom-changed', (event: any, zoomLevel: number, feedId?: string, viewId?: string) => {
+            this.zoomListenerCleanup = window.ipcRenderer.on('content-view-zoom-changed', (event: any, zoomLevel: number, feedId?: string, viewId?: string) => {
                 const currentSourceId = String(this.props.source?.sid)
                 window.contentViewPool?.debugLog?.(`[Article] IPC content-view-zoom-changed: zoom=${zoomLevel}, feedId=${feedId}, viewId=${viewId}, currentSource=${currentSourceId}, name=${this.props.source?.name}`)
                 
@@ -770,8 +771,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
         const inputHandler = (_event: any, input: Electron.Input) => {
             this.keyDownHandler(input);
         };
-        ipc.on("content-view-input", inputHandler);
-        this.contentViewCleanup.push(() => ipc.removeListener("content-view-input", inputHandler));
+        this.contentViewCleanup.push(ipc.on("content-view-input", inputHandler));
         
         // Video fullscreen state changes
         const onVideoFullscreen = (_: any, isFullscreen: boolean) => {
@@ -781,8 +781,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
                 this.setState({ videoFullscreen: isFullscreen });
             }
         };
-        ipc.on('content-view-video-fullscreen', onVideoFullscreen);
-        this.contentViewCleanup.push(() => ipc.removeListener('content-view-video-fullscreen', onVideoFullscreen));
+        this.contentViewCleanup.push(ipc.on('content-view-video-fullscreen', onVideoFullscreen));
         
         // Pool-specific events
         const onNavigationComplete = (_event: any, articleId: string) => {
@@ -793,8 +792,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
                 this.setState({ loaded: true });
             }
         };
-        ipc.on('cvp-navigation-complete', onNavigationComplete);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-navigation-complete', onNavigationComplete));
+        this.contentViewCleanup.push(ipc.on('cvp-navigation-complete', onNavigationComplete));
         
         // Pool error events
         const onPoolError = (_event: any, articleId: string, error: string) => {
@@ -806,8 +804,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
                 });
             }
         };
-        ipc.on('cvp-error', onPoolError);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-error', onPoolError));
+        this.contentViewCleanup.push(ipc.on('cvp-error', onPoolError));
         
         // Prefetch status updates (for traffic light indicator)
         const onPrefetchStatus = (_event: any, status: ArticleState['prefetchStatus']) => {
@@ -816,45 +813,39 @@ class Article extends React.Component<ArticleProps, ArticleState> {
                 this.setState({ prefetchStatus: status });
             }
         };
-        ipc.on('cvp-prefetch-status', onPrefetchStatus);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-prefetch-status', onPrefetchStatus));
+        this.contentViewCleanup.push(ipc.on('cvp-prefetch-status', onPrefetchStatus));
         
         // Prefetch info request from Pool (includes menuKey for validation)
         const onPrefetchRequest = (_event: any, articleIndex: number, menuKey: string | null) => {
             // console.log(`[ContentViewPool] Prefetch request for index ${articleIndex}, menuKey=${menuKey}`);
             this.handlePrefetchRequest(articleIndex, menuKey);
         };
-        ipc.on('cvp-request-prefetch-info', onPrefetchRequest);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-request-prefetch-info', onPrefetchRequest));
+        this.contentViewCleanup.push(ipc.on('cvp-request-prefetch-info', onPrefetchRequest));
         
         // Bounds request from Pool - send current bounds immediately
         const onBoundsRequest = () => {
             console.log(`[ContentViewPool] Bounds request received`);
             this.updateContentViewBounds();
         };
-        ipc.on('cvp-request-bounds', onBoundsRequest);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-request-bounds', onBoundsRequest));
+        this.contentViewCleanup.push(ipc.on('cvp-request-bounds', onBoundsRequest));
         
         // Position update request from Pool - after list changes, pool needs updated position
         const onPositionRequest = (_event: any, articleId: string) => {
             this.handlePositionUpdateRequest(articleId);
         };
-        ipc.on('cvp-request-position-update', onPositionRequest);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-request-position-update', onPositionRequest));
+        this.contentViewCleanup.push(ipc.on('cvp-request-position-update', onPositionRequest));
         
         // Neighbor request from Pool - provides articleIds for prefetch (ArticleID-based tracking)
         const onNeighborsRequest = (_event: any, articleId: string, forwardCount: number, backwardCount: number, menuKey: string | null) => {
             this.handleNeighborsRequest(articleId, forwardCount, backwardCount, menuKey);
         };
-        ipc.on('cvp-request-neighbors', onNeighborsRequest);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-request-neighbors', onNeighborsRequest));
+        this.contentViewCleanup.push(ipc.on('cvp-request-neighbors', onNeighborsRequest));
         
         // Prefetch request by ArticleID (new ArticleID-based flow)
         const onPrefetchByIdRequest = (_event: any, articleId: string, menuKey: string | null) => {
             this.handlePrefetchRequestById(articleId, menuKey);
         };
-        ipc.on('cvp-request-prefetch-by-id', onPrefetchByIdRequest);
-        this.contentViewCleanup.push(() => ipc.removeListener('cvp-request-prefetch-by-id', onPrefetchByIdRequest));
+        this.contentViewCleanup.push(ipc.on('cvp-request-prefetch-by-id', onPrefetchByIdRequest));
     }
     
     /**
@@ -1556,8 +1547,7 @@ a:hover { text-decoration: underline; }
                     
                     const stateChannels = ['maximized', 'unmaximized', 'enter-fullscreen', 'leave-fullscreen'];
                     for (const channel of stateChannels) {
-                        ipc.on(channel, boundsUpdateHandler);
-                        this.windowStateCleanup.push(() => ipc.removeListener(channel, boundsUpdateHandler));
+                        this.windowStateCleanup.push(ipc.on(channel, boundsUpdateHandler));
                     }
                 }
             }
@@ -3118,8 +3108,9 @@ a:hover { text-decoration: underline; }
         }
         
         // IPC-Listener cleanup
-        if ((window as any).ipcRenderer) {
-            (window as any).ipcRenderer.removeAllListeners('content-view-zoom-changed');
+        if (this.zoomListenerCleanup) {
+            this.zoomListenerCleanup();
+            this.zoomListenerCleanup = null;
         }
     }
 

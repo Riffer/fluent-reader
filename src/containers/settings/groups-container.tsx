@@ -18,13 +18,16 @@ const getSources = (state: RootState) => state.sources
 const getGroups = (state: RootState) => state.groups
 const getServiceOn = (state: RootState) =>
     state.service.type !== SyncService.None
+const getServerSubscriptionAvailable = (state: RootState) =>
+    state.service.type === SyncService.GReader
 
 const mapStateToProps = createSelector(
-    [getSources, getGroups, getServiceOn],
-    (sources, groups, serviceOn) => ({
+    [getSources, getGroups, getServiceOn, getServerSubscriptionAvailable],
+    (sources, groups, serviceOn, serverSubscriptionAvailable) => ({
         sources: sources,
         groups: groups.map((g, i) => ({ ...g, index: i })),
         serviceOn: serviceOn,
+        serverSubscriptionAvailable,
         key: groups.length,
     })
 )

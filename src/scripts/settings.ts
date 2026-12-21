@@ -93,7 +93,7 @@ export async function exportAll() {
     )
     if (write) {
         let output = window.settings.getAll()
-        // Export from SQLite instead of Lovefield
+        // Keep the existing backup field for compatibility.
         output["lovefield"] = {
             sources: await window.db.sources.getAll(),
             items: await window.db.items.getAll(),
@@ -115,55 +115,49 @@ export async function importAll() {
         "warning"
     )
     if (!confirmed) return true
-    let configs = JSON.parse(data)
-    
-    // Clear existing SQLite data
-    await window.db.sources.deleteAll()
-    await window.db.items.deleteAll()
-    
-    if (configs.nedb) {
-        // Legacy NeDB import - migrate via IndexedDB
-        let openRequest = window.indexedDB.open("NeDB")
-        configs.useNeDB = true
-        openRequest.onsuccess = () => {
-            let indexedDB = openRequest.result
-            let objectStore = indexedDB
-                .transaction("nedbdata", "readwrite")
-                .objectStore("nedbdata")
-            let requests = Object.entries(configs.nedb).map(([key, value]) => {
-                return objectStore.put(value, key)
-            })
-            let promises = requests.map(
-                req =>
-                    new Promise<void>((resolve, reject) => {
-                        req.onsuccess = () => resolve()
-                        req.onerror = () => reject()
-                    })
-            )
-            Promise.all(promises).then(() => {
-                delete configs.nedb
-                window.settings.setAll(configs)
-            })
+    let configs
+    try {
+        configs = JSON.parse(data)
+        if (configs?.nedb) {
+            window.utils.showErrorBox(intl.get("app.restore"), intl.get("app.legacyNeDBBackup"))
+            return true
         }
-    } else {
-        // Import into SQLite from lovefield backup format
+        if (!configs?.lovefield || !Array.isArray(configs.lovefield.sources) || !Array.isArray(configs.lovefield.items)) {
+            throw new Error(intl.get("app.invalidBackup"))
+        }
+
         const sources = configs.lovefield.sources.map(s => ({
             ...s,
             lastFetched: new Date(s.lastFetched).toISOString(),
-            textDir: s.textDir || 0,
-            hidden: s.hidden || false,
+            openTarget: s.openTarget ?? 0,
+            defaultZoom: s.defaultZoom ?? 1,
+            fetchFrequency: s.fetchFrequency ?? 0,
+            textDir: s.textDir ?? 0,
+            hidden: s.hidden ? 1 : 0,
+            mobileMode: s.mobileMode ? 1 : 0,
+            persistCookies: s.persistCookies ? 1 : 0,
+            sortAscending: s.sortAscending ? 1 : 0,
+            rules: s.rules && typeof s.rules !== "string" ? JSON.stringify(s.rules) : s.rules ?? null,
         }))
         const items = configs.lovefield.items.map(i => ({
             ...i,
             date: new Date(i.date).toISOString(),
             fetchedDate: new Date(i.fetchedDate).toISOString(),
+            hasRead: i.hasRead ? 1 : 0,
+            starred: i.starred ? 1 : 0,
+            hidden: i.hidden ? 1 : 0,
+            notify: i.notify ? 1 : 0,
         }))
-        
-        await window.db.sources.bulkInsert(sources)
-        await window.db.items.bulkInsert(items)
-        
+
+        await window.db.restore(sources, items)
         delete configs.lovefield
-        window.settings.setAll(configs)
+        delete configs.useNeDB
+        delete configs.useLovefield
+    } catch (error) {
+        console.error("[backup] Restore failed:", error)
+        window.utils.showErrorBox(intl.get("app.restore"), `${intl.get("app.restoreFailed")}\n${String(error)}`)
+        return true
     }
+    window.settings.setAll(configs)
     return false
 }

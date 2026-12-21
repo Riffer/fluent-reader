@@ -27,6 +27,7 @@ type GroupsTabProps = {
     sources: SourceState
     groups: SourceGroup[]
     serviceOn: boolean
+    serverSubscriptionAvailable: boolean
     createGroup: (name: string) => void
     updateGroup: (group: SourceGroup) => void
     addToGroup: (groupIndex: number, sid: number) => void
@@ -88,6 +89,25 @@ class GroupsTab extends React.Component<GroupsTabProps, GroupsTabState> {
                     selectedSources: sources,
                 })
             },
+        })
+    }
+
+    componentDidUpdate(prevProps: GroupsTabProps) {
+        const selected = this.state.selectedGroup
+        if (prevProps.groups === this.props.groups || !selected) return
+
+        const group = selected.isMultiple
+            ? this.props.groups.find(g => g.isMultiple && g.name === selected.name) ||
+              this.props.groups.find(g => g.isMultiple && g.index === selected.index)
+            : this.props.groups.find(g => !g.isMultiple && g.sids.includes(selected.sids[0]))
+        if (!group) {
+            this.setState({ selectedGroup: null, selectedSources: null, manageGroup: false })
+            return
+        }
+        const selectedSources = this.state.selectedSources?.filter(source => group.sids.includes(source.sid))
+        this.setState({
+            selectedGroup: group,
+            selectedSources: selectedSources?.length ? selectedSources : null,
         })
     }
 
@@ -369,7 +389,7 @@ class GroupsTab extends React.Component<GroupsTabProps, GroupsTabState> {
                                     onClick={this.props.importGroups}
                                 />
                             }>
-                            {intl.get("service.groupsWarning")}
+                            {intl.get(this.props.serverSubscriptionAvailable ? "service.groupsUploadInfo" : "service.groupsWarning")}
                         </MessageBar>
                     )}
                     <form onSubmit={this.createGroup}>

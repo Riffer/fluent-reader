@@ -75,20 +75,23 @@ const limitedIpcRenderer = {
             "cvp-navigation-complete",
             "cvp-request-prefetch-info",
             "cvp-request-prefetch-by-id",  // Request prefetch by ArticleID
+            "cvp-request-bounds",
             "cvp-error",
             "cvp-prefetch-status",  // Prefetch status for traffic light indicator
             "cvp-request-position-update",  // Request current article position after list change
             "cvp-request-neighbors",  // Request neighbor articleIds for prefetch (ArticleID-based)
         ]
         if (allowedOnChannels.includes(channel)) {
-            ipcRenderer.on(channel, (event, ...args) => listener(event, ...args))
+            const wrapped = (event: Electron.IpcRendererEvent, ...args: any[]) => listener(event, ...args)
+            ipcRenderer.on(channel, wrapped)
+            return () => {
+                ipcRenderer.removeListener(channel, wrapped)
+            }
         }
+        throw new Error(`IPC listener channel not allowed: ${channel}`)
     },
     removeAllListeners: (channel: string) => {
         ipcRenderer.removeAllListeners(channel)
-    },
-    removeListener: (channel: string, listener: Function) => {
-        ipcRenderer.removeListener(channel, listener as any)
     },
     // Article extraction via IPC
     invoke: (channel: string, ...args: any[]) => {
