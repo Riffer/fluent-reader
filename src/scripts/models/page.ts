@@ -317,54 +317,68 @@ export function showOffsetItem(offset: number): AppThunk {
             return
         }
         
-        let state = getState()
-        if (!state.page.itemFromFeed) return
-        let [itemId, feedId] = [state.page.itemId, state.page.feedId]
-        let feed = state.feeds[feedId]
-        let iids = feed.iids
-        let itemIndex = iids.indexOf(itemId)
-        
-        // Calculate target index
-        let newIndex = itemIndex + offset
-        if (itemIndex < 0) {
-            let item = state.items[itemId]
-            let prevs = feed.iids
-                .map(
-                    (id, index) => [state.items[id], index] as [RSSItem, number]
-                )
-                .filter(([i, _]) => i.date > item.date)
-            if (prevs.length > 0) {
-                let prev = prevs[0]
-                for (let j = 1; j < prevs.length; j += 1) {
-                    if (prevs[j][0].date < prev[0].date) prev = prevs[j]
+        const navigate = (allowLoadMore: boolean) => {
+            const state = getState()
+            if (!state.page.itemFromFeed) return
+            const [itemId, feedId] = [state.page.itemId, state.page.feedId]
+            const feed = state.feeds[feedId]
+            const menuKey = state.app.menuKey
+            const filter = state.page.filter
+            const iids = feed.iids
+            const itemIndex = iids.indexOf(itemId)
+
+            let newIndex = itemIndex + offset
+            if (itemIndex < 0) {
+                let item = state.items[itemId]
+                let prevs = feed.iids
+                    .map(
+                        (id, index) => [state.items[id], index] as [RSSItem, number]
+                    )
+                    .filter(([i, _]) => i.date > item.date)
+                if (prevs.length > 0) {
+                    let prev = prevs[0]
+                    for (let j = 1; j < prevs.length; j += 1) {
+                        if (prevs[j][0].date < prev[0].date) prev = prevs[j]
+                    }
+                    newIndex = prev[1] + offset + (offset < 0 ? 1 : 0)
+                } else {
+                    newIndex = offset - 1
                 }
-                newIndex = prev[1] + offset + (offset < 0 ? 1 : 0)
-            } else {
-                newIndex = offset - 1
             }
-        }
-        
-        console.log(`[showOffsetItem] Navigation: index ${itemIndex} → ${newIndex} (offset ${offset})`)
-        
-        // Mark navigation time BEFORE dispatch to block any rapid follow-ups
-        lastNavigationTime = now
-        
-        if (newIndex >= 0) {
-            if (newIndex < iids.length) {
+
+            console.log(`[showOffsetItem] Navigation: index ${itemIndex} → ${newIndex} (offset ${offset})`)
+
+            if (newIndex >= 0 && newIndex < iids.length) {
                 let item = state.items[iids[newIndex]]
+                lastNavigationTime = Date.now()
                 dispatch(markRead(item))
                 dispatch(showItem(feedId, item))
-                return
-            } else if (!feed.allLoaded) {
-                dispatch(loadMore(feed))
+            } else if (
+                newIndex >= iids.length &&
+                allowLoadMore &&
+                feed.loaded &&
+                !feed.loading &&
+                !feed.allLoaded
+            ) {
+                lastNavigationTime = Date.now()
+                return dispatch(loadMore(feed))
                     .then(() => {
-                        dispatch(showOffsetItem(offset))
+                        const currentState = getState()
+                        const current = currentState.page
+                        if (
+                            current.itemFromFeed &&
+                            current.itemId === itemId &&
+                            current.feedId === feedId &&
+                            current.filter === filter &&
+                            currentState.app.menuKey === menuKey
+                        ) {
+                            navigate(false)
+                        }
                     })
-                    .catch(() => dispatch(dismissItem()))
-                return
+                    .catch(error => console.error("Could not load more articles:", error))
             }
         }
-        dispatch(dismissItem())
+        return navigate(true)
     }
 }
 
