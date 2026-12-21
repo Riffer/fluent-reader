@@ -695,7 +695,17 @@ export class CachedContentView {
      */
     setBounds(bounds: { x: number, y: number, width: number, height: number }): void {
         if (this._view) {
-            if (this._isOffScreen) {
+            if (this._isAtRenderPosition) {
+                // Render-position view: recalculate position with new dimensions.
+                // Must NOT use visibleBounds directly (would cover the active view).
+                // The render position is x = -width+1 so only 1 pixel is on-screen.
+                this._view.setBounds({
+                    x: -bounds.width + 1,
+                    y: 50,
+                    width: bounds.width,
+                    height: bounds.height
+                })
+            } else if (this._isOffScreen) {
                 // Apply size at off-screen position
                 // This keeps off-screen views at the correct size
                 this._view.setBounds({
@@ -705,7 +715,7 @@ export class CachedContentView {
                     height: bounds.height
                 })
             } else {
-                // Apply bounds directly
+                // Apply bounds directly (active view)
                 this._view.setBounds(bounds)
             }
             
