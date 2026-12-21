@@ -97,8 +97,6 @@ export type SchemaTypes = {
     serviceConfigs: ServiceConfigs
     filterType: number
     listViewConfigs: ViewConfigs
-    useNeDB: boolean
-    useLovefield: boolean
     // P2P settings
     p2pCollectLinks: boolean
     p2pRoomCode: string | null

@@ -4,7 +4,7 @@
  * Uses better-sqlite3 for synchronous, high-performance database operations.
  * All database operations run in the Main process and are accessed via IPC from Renderer.
  * 
- * Schema matches Lovefield schema from src/scripts/db.ts for migration compatibility.
+ * The schema preserves compatibility with earlier Fluent Reader backups.
  */
 
 import Database from "better-sqlite3"
@@ -17,7 +17,7 @@ let db: Database.Database | null = null
 // Schema version for migrations
 const SCHEMA_VERSION = 7
 
-// Types matching the Lovefield models
+// Database row types
 export interface SourceRow {
     sid: number
     url: string
@@ -100,7 +100,7 @@ function createTables(): void {
         )
     `)
 
-    // Sources table - matches Lovefield schema
+    // Sources table
     db.exec(`
         CREATE TABLE IF NOT EXISTS sources (
             sid INTEGER PRIMARY KEY,
@@ -123,7 +123,7 @@ function createTables(): void {
         )
     `)
 
-    // Items table - matches Lovefield schema
+    // Items table
     db.exec(`
         CREATE TABLE IF NOT EXISTS items (
             _id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -683,6 +683,30 @@ export function bulkInsertItems(items: ItemRow[]): number[] {
     })
     
     return insertMany(items)
+}
+
+export function restoreFeedData(sources: SourceRow[], items: ItemRow[]): void {
+    if (!db) throw new Error("Database not initialized")
+    const restore = db.transaction(() => {
+        deleteAllItems()
+        deleteAllSources()
+        bulkInsertSources(sources)
+        bulkInsertItems(items)
+    })
+    restore()
+}
+
+export function getItemSize(): number {
+    if (!db) throw new Error("Database not initialized")
+    const row = db.prepare(`
+        SELECT COALESCE(SUM(
+            length(CAST(title AS BLOB)) + length(CAST(link AS BLOB)) +
+            length(CAST(content AS BLOB)) + length(CAST(snippet AS BLOB)) +
+            COALESCE(length(CAST(thumb AS BLOB)), 0) +
+            COALESCE(length(CAST(creator AS BLOB)), 0)
+        ), 0) AS size FROM items
+    `).get() as { size: number }
+    return row.size
 }
 
 export function markItemRead(id: number, hasRead: boolean = true): void {
@@ -1252,6 +1276,7 @@ export function setupDatabaseIPC(): void {
         getItemsBySource(sourceId, limit, offset))
     ipcMain.handle("db:items:getCount", (_, sourceId?: number, unreadOnly?: boolean) => 
         getItemsCount(sourceId, unreadOnly))
+    ipcMain.handle("db:items:getSize", () => getItemSize())
     ipcMain.handle("db:items:insert", (_, item) => insertItem(item))
     ipcMain.handle("db:items:insertMany", (_, items) => insertItems(items))
     ipcMain.handle("db:items:update", (_, id: number, updates) => updateItem(id, updates))
@@ -1272,6 +1297,8 @@ export function setupDatabaseIPC(): void {
     ipcMain.handle("db:getUnreadCounts", () => getUnreadCounts())
     ipcMain.handle("db:vacuum", () => vacuum())
     ipcMain.handle("db:getStats", () => getStats())
+    ipcMain.handle("db:restore", (_, sources: SourceRow[], items: ItemRow[]) =>
+        restoreFeedData(sources, items))
 
     // Service sync operations
     ipcMain.handle("db:items:getUnreadServiceRefs", (_, sourceIds: number[], beforeDate?: string, afterDate?: string) =>

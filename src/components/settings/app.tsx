@@ -65,6 +65,8 @@ class AppTab extends React.Component<AppTabProps, AppTabState> {
     getItemSize = () => {
         calculateItemSize().then(size => {
             this.setState({ itemSize: byteToMB(size) })
+        }).catch(error => {
+            console.error("Failed to calculate article size:", error)
         })
     }
 

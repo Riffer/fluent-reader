@@ -64,14 +64,14 @@ npm run format
 
 ## Packaging
 
-### Windows APPX Package (All Architectures)
+### Windows APPX Package (x64 and arm64)
 ```bash
 npm run package-win
 ```
 
-Creates APPX packages for x64, ia32, and arm64 architectures.
+Creates APPX packages for x64 and arm64 architectures.
 
-### Windows APPX Package (x64 Only - CI)
+### Windows Installer and ZIP (x64 - CI)
 ```bash
 npm run package-win-ci-x64
 ```

@@ -1,5 +1,4 @@
 import intl from "react-intl-universal"
-import * as db from "../db"
 import { SourceRow, ItemRow } from "../../bridges/db"
 import {
     fetchFavicon,
@@ -279,9 +278,6 @@ function rowToSource(row: SourceRow): RSSSource {
 export function initSources(): AppThunk<Promise<void>> {
     return async dispatch => {
         dispatch(initSourcesRequest())
-        // Initialize Lovefield for migration support (will be removed later)
-        await db.init()
-        
         // Use SQLite for source data via window.db bridge
         const sourceRows = await window.db.sources.getAll()
         const state: SourceState = {}
