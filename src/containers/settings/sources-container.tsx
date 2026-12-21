@@ -4,7 +4,6 @@ import { createSelector } from "reselect"
 import { RootState } from "../../scripts/reducer"
 import SourcesTab from "../../components/settings/sources"
 import {
-    addSource,
     RSSSource,
     updateSource,
     deleteSource,
@@ -16,17 +15,21 @@ import { importOPML, exportOPML } from "../../scripts/models/group"
 import { AppDispatch, validateFavicon } from "../../scripts/utils"
 import { saveSettings, toggleSettings } from "../../scripts/models/app"
 import { SyncService } from "../../schema-types"
+import { addSourceWithPrompt } from "../../scripts/models/service"
 
 const getSources = (state: RootState) => state.sources
 const getServiceOn = (state: RootState) =>
     state.service.type !== SyncService.None
+const getServerSubscriptionAvailable = (state: RootState) =>
+    state.service.type === SyncService.GReader
 const getSIDs = (state: RootState) => state.app.settings.sids
 
 const mapStateToProps = createSelector(
-    [getSources, getServiceOn, getSIDs],
-    (sources, serviceOn, sids) => ({
+    [getSources, getServiceOn, getServerSubscriptionAvailable, getSIDs],
+    (sources, serviceOn, serverSubscriptionAvailable, sids) => ({
         sources: sources,
         serviceOn: serviceOn,
+        serverSubscriptionAvailable,
         sids: sids,
     })
 )
@@ -34,7 +37,7 @@ const mapStateToProps = createSelector(
 const mapDispatchToProps = (dispatch: AppDispatch) => {
     return {
         acknowledgeSIDs: () => dispatch(toggleSettings(true)),
-        addSource: (url: string) => dispatch(addSource(url)),
+        addSource: (url: string) => dispatch(addSourceWithPrompt(url)),
         updateSourceName: (source: RSSSource, name: string) => {
             dispatch(updateSource({ ...source, name: name } as RSSSource))
         },

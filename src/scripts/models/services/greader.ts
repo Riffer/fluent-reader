@@ -1,7 +1,6 @@
 import intl from "react-intl-universal"
 import { ServiceHooks } from "../service"
 import { ServiceConfigs, SyncService } from "../../../schema-types"
-import { createSourceGroup } from "../group"
 import { RSSSource } from "../source"
 import { RSSItem } from "../item"
 import { domParser, htmlDecode } from "../../utils"
@@ -93,6 +92,14 @@ function compactId(longId: string, useInt64: boolean) {
 
 const APIError = () => new Error(intl.get("service.failure"))
 
+async function actionToken(configs: GReaderConfigs): Promise<string> {
+    const response = await fetchAPI(configs, "/reader/api/0/token")
+    if (!response.ok) throw APIError()
+    const token = (await response.text()).trim()
+    if (!token) throw APIError()
+    return token
+}
+
 export const gReaderServiceHooks: ServiceHooks = {
     authenticate: async (configs: GReaderConfigs) => {
         if (configs.auth !== null) {
@@ -131,7 +138,50 @@ export const gReaderServiceHooks: ServiceHooks = {
         }
     },
 
-    updateSources: () => async (dispatch, getState) => {
+    subscribeSource: (url: string) => async (_, getState) => {
+        const configs = getState().service as GReaderConfigs
+        const list = await fetchAPI(configs, "/reader/api/0/subscription/list?output=json")
+        if (!list.ok) throw APIError()
+        const { subscriptions } = await list.json()
+        if (!Array.isArray(subscriptions)) throw APIError()
+        const existing = subscriptions.find(s => s.url === url)
+        if (existing) {
+            if (typeof existing.id !== "string" || !existing.id) throw APIError()
+            const source = new RSSSource(existing.url, existing.title)
+            source.serviceRef = existing.id
+            return source
+        }
+
+        const body = new URLSearchParams()
+        body.set("quickadd", url)
+        body.set("T", await actionToken(configs))
+        const response = await fetchAPI(configs, "/reader/api/0/subscription/quickadd", "POST", body)
+        if (!response.ok) throw APIError()
+        const result = await response.json()
+        if (result.numResults !== 1 || typeof result.streamId !== "string" || !result.streamId) {
+            throw new Error(result.error || intl.get("service.failure"))
+        }
+        const source = new RSSSource(
+            typeof result.query === "string" && result.query ? result.query : url,
+            typeof result.streamName === "string" ? result.streamName : null
+        )
+        source.serviceRef = result.streamId
+        return source
+    },
+
+    setSourceGroup: (serviceRef: string, group: string | null, previous: string | null) => async (_, getState) => {
+        const configs = getState().service as GReaderConfigs
+        const body = new URLSearchParams()
+        body.set("s", serviceRef)
+        body.set("ac", "edit")
+        if (group) body.set("a", `user/-/label/${group}`)
+        if (previous) body.set("r", `user/-/label/${previous}`)
+        body.set("T", await actionToken(configs))
+        const response = await fetchAPI(configs, "/reader/api/0/subscription/edit", "POST", body)
+        if (!response.ok || (await response.text()).trim() !== "OK") throw APIError()
+    },
+
+    updateSources: () => async (_, getState) => {
         const configs = getState().service as GReaderConfigs
         const response = await fetchAPI(
             configs,
@@ -139,18 +189,15 @@ export const gReaderServiceHooks: ServiceHooks = {
         )
         if (response.status !== 200) throw APIError()
         const subscriptions: any[] = (await response.json()).subscriptions
-        let groupsMap: Map<string, string>
-        if (configs.importGroups) {
+        let groupsMap: Map<string, string | null>
+        if (configs.type === SyncService.GReader || configs.importGroups) {
             groupsMap = new Map()
-            const groupSet = new Set<string>()
             for (let s of subscriptions) {
-                if (s.categories && s.categories.length > 0) {
-                    const group: string = s.categories[0].label
-                    if (!groupSet.has(group)) {
-                        groupSet.add(group)
-                        dispatch(createSourceGroup(group))
-                    }
-                    groupsMap.set(s.id, group)
+                if (!Array.isArray(s.categories)) continue
+                if (s.categories.length === 0) {
+                    if (configs.type === SyncService.GReader) groupsMap.set(s.id, null)
+                } else if (typeof s.categories[0]?.label === "string" && s.categories[0].label.trim()) {
+                    groupsMap.set(s.id, s.categories[0].label)
                 }
             }
         }

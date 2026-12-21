@@ -41,7 +41,12 @@ The repo of the mobile version of this app [can be found here](https://github.co
 
 When a local feed has the same URL as a service subscription, the local feed
 and its articles are kept and the matching service subscription is not synced.
-Adding or importing a local feed does not add it to the service.
+When using a Google Reader-compatible service, you can choose to add new feeds
+or OPML imports to the server instead. Group membership of server-managed feeds
+is synchronized in both directions. Server membership takes priority except
+while a local change is being sent.
+Removing a feed from a group moves it to the server's default category. If a
+group update fails, the local change is kept and an error is shown.
 
 Support for other RSS services are [under fundraising](https://github.com/yang991178/fluent-reader/issues/23). 
 

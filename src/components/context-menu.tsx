@@ -53,7 +53,7 @@ export type ContextMenuProps = ContextReduxProps & {
     markAllRead: (sids?: number[], date?: Date, before?: boolean) => void
     fetchItems: (sids: number[]) => void
     settings: (sids: number[]) => void
-    subscribeFeed: (url: string, name?: string) => void
+    subscribeFeed: (url: string, name?: string) => Promise<number>
     removeFromGroup: (groupIndex: number, sids: number[]) => void
     updateSourceState: (source: RSSSource) => void
     close: () => void
@@ -252,7 +252,9 @@ export class ContextMenu extends React.Component<ContextMenuProps, ContextMenuSt
         } else {
             // Regular feed subscription via Redux
             if (this.props.subscribeFeed) {
-                this.props.subscribeFeed(feedUrl, feedName)
+                this.props.subscribeFeed(feedUrl, feedName).catch(error => {
+                    console.error("[ContextMenu] Failed to subscribe:", error)
+                })
             }
         }
         

@@ -8,9 +8,10 @@ import {
     SourceState,
     SourceOpenTarget
 } from "./source"
-import { SourceGroup } from "../../schema-types"
+import { SourceGroup, SyncService } from "../../schema-types"
 import { ActionStatus, AppThunk, domParser } from "../utils"
 import { saveSettings } from "./app"
+import { addServiceSource, confirmServerSubscription, syncWithService, updateServiceSourceGroup } from "./service"
 import {
     fetchItemsIntermediate,
     fetchItemsRequest,
@@ -116,10 +117,67 @@ function addSourceToGroupDone(
     }
 }
 
-export function addSourceToGroup(groupIndex: number, sid: number): AppThunk {
+let groupSyncQueue: Promise<void> = Promise.resolve()
+const groupChangeVersions = new Map<number, number>()
+const pendingGroupChanges = new Map<number, number>()
+
+export function snapshotGroupChanges(): Map<number, { version: number, pending: boolean }> {
+    const snapshot = new Map<number, { version: number, pending: boolean }>()
+    for (const [sid, version] of groupChangeVersions) {
+        snapshot.set(sid, { version, pending: (pendingGroupChanges.get(sid) || 0) > 0 })
+    }
+    return snapshot
+}
+
+export function canApplyServerGroup(
+    sid: number,
+    snapshot: Map<number, { version: number, pending: boolean }>
+): boolean {
+    const initial = snapshot.get(sid)
+    return !initial?.pending &&
+        !(pendingGroupChanges.get(sid) || 0) &&
+        (initial?.version || 0) === (groupChangeVersions.get(sid) || 0)
+}
+
+function syncChangedGroups(previous: SourceGroup[]): AppThunk {
     return (dispatch, getState) => {
+        const state = getState()
+        if (state.service.type !== SyncService.GReader) return
+        const expectedService = { ...state.service }
+        const groupName = (groups: SourceGroup[], sid: number) =>
+            groups.find(group => group.isMultiple && group.sids.includes(sid))?.name || null
+        for (const source of Object.values(state.sources)) {
+            if (!source.serviceRef || source.serviceRef === "p2p-shared") continue
+            const oldGroup = groupName(previous, source.sid)
+            const newGroup = groupName(state.groups, source.sid)
+            if (oldGroup === newGroup) continue
+            groupChangeVersions.set(source.sid, (groupChangeVersions.get(source.sid) || 0) + 1)
+            pendingGroupChanges.set(source.sid, (pendingGroupChanges.get(source.sid) || 0) + 1)
+            groupSyncQueue = groupSyncQueue
+                .then(() => dispatch(updateServiceSourceGroup(source, newGroup, oldGroup, expectedService)))
+                .catch(error => {
+                    console.error("[service] Could not update server group:", error)
+                    window.utils.showErrorBox(
+                        intl.get("sources.serverGroupError"),
+                        `${source.name}: ${String(error)}`,
+                        intl.get("context.copy")
+                    )
+                })
+                .finally(() => {
+                    const remaining = (pendingGroupChanges.get(source.sid) || 1) - 1
+                    if (remaining > 0) pendingGroupChanges.set(source.sid, remaining)
+                    else pendingGroupChanges.delete(source.sid)
+                })
+        }
+    }
+}
+
+export function addSourceToGroup(groupIndex: number, sid: number, syncServer = true): AppThunk {
+    return (dispatch, getState) => {
+        const previous = getState().groups
         dispatch(addSourceToGroupDone(groupIndex, sid))
         window.settings.saveGroups(getState().groups)
+        if (syncServer) dispatch(syncChangedGroups(previous))
     }
 }
 
@@ -136,11 +194,14 @@ function removeSourceFromGroupDone(
 
 export function removeSourceFromGroup(
     groupIndex: number,
-    sids: number[]
+    sids: number[],
+    syncServer = true
 ): AppThunk {
     return (dispatch, getState) => {
+        const previous = getState().groups
         dispatch(removeSourceFromGroupDone(groupIndex, sids))
         window.settings.saveGroups(getState().groups)
+        if (syncServer) dispatch(syncChangedGroups(previous))
     }
 }
 
@@ -153,8 +214,10 @@ function deleteSourceGroupDone(groupIndex: number): SourceGroupActionTypes {
 
 export function deleteSourceGroup(groupIndex: number): AppThunk {
     return (dispatch, getState) => {
+        const previous = getState().groups
         dispatch(deleteSourceGroupDone(groupIndex))
         window.settings.saveGroups(getState().groups)
+        dispatch(syncChangedGroups(previous))
     }
 }
 
@@ -168,8 +231,10 @@ function updateSourceGroupDone(group: SourceGroup): SourceGroupActionTypes {
 
 export function updateSourceGroup(group: SourceGroup): AppThunk {
     return (dispatch, getState) => {
+        const previous = getState().groups
         dispatch(updateSourceGroupDone(group))
         window.settings.saveGroups(getState().groups)
+        dispatch(syncChangedGroups(previous))
     }
 }
 
@@ -237,7 +302,8 @@ export function fixBrokenGroups(sources: SourceState): AppThunk {
 }
 
 function outlineToSource(
-    outline: Element
+    outline: Element,
+    upload: boolean
 ): [ReturnType<typeof addSource>, string] {
     let url = outline.getAttribute("xmlUrl")
     let openTargetString = outline.getAttribute("openTarget")
@@ -255,7 +321,8 @@ function outlineToSource(
     
     let name = outline.getAttribute("text") || outline.getAttribute("title")
     if (url) {
-        return [addSource(url.trim(), name, true, openTarget, defaultZoom, mobileMode, persistCookies), url]
+        const create = upload ? addServiceSource : addSource
+        return [create(url.trim(), name, true, openTarget, defaultZoom, mobileMode, persistCookies), url]
     } else {
         return null
     }
@@ -266,31 +333,37 @@ export function importOPML(): AppThunk {
         const filters = [
             { name: intl.get("sources.opmlFile"), extensions: ["xml", "opml"] },
         ]
-        window.utils.showOpenDialog(filters).then(data => {
+        let saving = false
+        let fetching = false
+        return window.utils.showOpenDialog(filters).then(async data => {
             if (data) {
                 dispatch(saveSettings())
+                saving = true
                 let doc = domParser
                     .parseFromString(data, "text/xml")
                     .getElementsByTagName("body")
                 if (doc.length == 0) {
                     dispatch(saveSettings())
+                    saving = false
                     return
                 }
                 let parseError = doc[0].getElementsByTagName("parsererror")
                 if (parseError.length > 0) {
                     dispatch(saveSettings())
+                    saving = false
                     window.utils.showErrorBox(
                         intl.get("sources.errorParse"),
                         intl.get("sources.errorParseHint")
                     )
                     return
                 }
+                const upload = await dispatch(confirmServerSubscription(true))
                 let sources: [ReturnType<typeof addSource>, number, string][] =
                     []
                 let errors: [string, any][] = []
                 for (let el of doc[0].children) {
                     if (el.getAttribute("type") === "rss") {
-                        let source = outlineToSource(el)
+                        let source = outlineToSource(el, upload)
                         if (source) sources.push([source[0], -1, source[1]])
                     } else if (
                         el.hasAttribute("text") ||
@@ -300,14 +373,15 @@ export function importOPML(): AppThunk {
                             el.getAttribute("text") || el.getAttribute("title")
                         let gid = dispatch(createSourceGroup(groupName))
                         for (let child of el.children) {
-                            let source = outlineToSource(child)
+                            let source = outlineToSource(child, upload)
                             if (source)
                                 sources.push([source[0], gid, source[1]])
                         }
                     }
                 }
                 dispatch(fetchItemsRequest(sources.length))
-                let promises = sources.map(([s, gid, url]) => {
+                fetching = true
+                const importSource = ([s, gid, url]: typeof sources[number]) => {
                     return dispatch(s)
                         .then(sid => {
                             if (sid !== null && gid > -1)
@@ -319,25 +393,37 @@ export function importOPML(): AppThunk {
                         .finally(() => {
                             dispatch(fetchItemsIntermediate())
                         })
-                })
-                Promise.allSettled(promises).then(() => {
-                    dispatch(fetchItemsSuccess([], {}))
-                    dispatch(saveSettings())
-                    if (errors.length > 0) {
-                        window.utils.showErrorBox(
-                            intl.get("sources.errorImport", {
-                                count: errors.length,
-                            }),
-                            errors
-                                .map(e => {
-                                    return e[0] + "\n" + String(e[1])
-                                })
-                                .join("\n"),
-                            intl.get("context.copy")
-                        )
-                    }
-                })
+                }
+                if (upload) {
+                    for (const source of sources) await importSource(source)
+                } else {
+                    await Promise.allSettled(sources.map(importSource))
+                }
+                await groupSyncQueue
+                dispatch(fetchItemsSuccess([], {}))
+                fetching = false
+                dispatch(saveSettings())
+                saving = false
+                if (upload && sources.length > errors.length) await dispatch(syncWithService())
+                if (errors.length > 0) {
+                    window.utils.showErrorBox(
+                        intl.get("sources.errorImport", {
+                            count: errors.length,
+                        }),
+                        errors
+                            .map(e => {
+                                return e[0] + "\n" + String(e[1])
+                            })
+                            .join("\n"),
+                        intl.get("context.copy")
+                    )
+                }
             }
+        }).catch(error => {
+            if (fetching) dispatch(fetchItemsSuccess([], {}))
+            if (saving) dispatch(saveSettings())
+            console.error("[sources] OPML import failed:", error)
+            window.utils.showErrorBox(intl.get("sources.errorImport", { count: 1 }), String(error), intl.get("context.copy"))
         })
     }
 }
