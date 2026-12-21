@@ -116,11 +116,26 @@ function updateSources(
         const forceSettings = () => {
             if (!getState().app.settings.saving) dispatch(saveSettings())
         }
-        let promises = sources.map(async s => {
+        const sourcesByUrl = new Map<string, RSSSource>()
+        for (const source of sources) {
+            const previous = sourcesByUrl.get(source.url)
+            if (!previous) {
+                sourcesByUrl.set(source.url, source)
+            } else if (previous.serviceRef !== source.serviceRef) {
+                console.warn(
+                    `[service] Multiple subscriptions have the same URL; only one can be synchronized: ${source.url}`
+                )
+                if (existing.has(source.serviceRef)) {
+                    sourcesByUrl.set(source.url, source)
+                }
+            }
+        }
+        const sourcesResults: RSSSource[] = []
+        for (const s of sourcesByUrl.values()) {
             if (existing.has(s.serviceRef)) {
                 const doc = existing.get(s.serviceRef)
                 existing.delete(s.serviceRef)
-                return doc
+                sourcesResults.push(doc)
             } else {
                 // Use SQLite to check if source exists by URL
                 const existingRow = await window.db.sources.getByUrl(s.url)
@@ -132,7 +147,11 @@ function updateSources(
                     dispatch(addSourceSuccess(inserted, true))
                     window.settings.saveGroups(getState().groups)
                     dispatch(updateFavicon([inserted.sid]))
-                    return inserted
+                    sourcesResults.push(inserted)
+                } else if (!existingRow.serviceRef) {
+                    console.warn(
+                        `[service] Keeping local feed instead of synchronizing the server subscription: ${s.url}`
+                    )
                 } else if (existingRow.serviceRef !== s.serviceRef) {
                     // Mark an existing source as remote and remove all items
                     // Convert row to RSSSource
@@ -157,10 +176,11 @@ function updateSources(
                     await dispatch(updateSource(doc))
                     // Delete items using SQLite
                     await window.db.items.deleteBySource(doc.sid)
-                    return doc
+                    existing.delete(existingRow.serviceRef)
+                    sourcesResults.push(doc)
                 } else {
                     // Convert existing row to RSSSource
-                    return {
+                    sourcesResults.push({
                         sid: existingRow.sid,
                         url: existingRow.url,
                         iconurl: existingRow.iconurl ?? undefined,
@@ -176,16 +196,15 @@ function updateSources(
                         mobileMode: existingRow.mobileMode === 1,
                         persistCookies: existingRow.persistCookies === 1,
                         unreadCount: 0
-                    } as RSSSource
+                    } as RSSSource)
                 }
             }
-        })
+        }
         for (let [_, source] of existing) {
             // Delete sources removed from the service side
             forceSettings()
-            promises.push(dispatch(deleteSource(source, true)).then(() => null))
+            await dispatch(deleteSource(source, true))
         }
-        let sourcesResults = (await Promise.all(promises)).filter(s => s)
         if (groupsMap) {
             // Add sources to imported groups
             forceSettings()

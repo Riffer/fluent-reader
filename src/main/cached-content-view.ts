@@ -423,6 +423,7 @@ export class CachedContentView {
         
         // Reset visibility state (start off-screen)
         this._isOffScreen = true
+        this._isAtRenderPosition = false
     }
     
     // ========== Navigation ==========
@@ -745,6 +746,7 @@ export class CachedContentView {
             if (visible) {
                 // Move on-screen with provided bounds
                 this._isOffScreen = false
+                this._isAtRenderPosition = false
                 if (bounds) {
                     // console.log(`[CachedContentView:${this.id}] Applying bounds: ${bounds.width}x${bounds.height}@${bounds.x},${bounds.y}`)
                     this._view.setBounds(bounds)

@@ -198,10 +198,6 @@ try {
   // Mobile Mode Status from additionalArguments
   let mobileMode = preloadSettings['mobile-mode'] ?? false;
   
-  // Original viewport width - stored when zoom container is created
-  // Used to prevent responsive styles from compensating zoom effect
-  let originalViewportWidth = null;
-  
   // Visual Zoom Mode: When enabled, touch events are NOT intercepted
   // so that native browser pinch-zoom works
   let visualZoomEnabled = preloadSettings['visual-zoom'] ?? false;
@@ -365,11 +361,6 @@ try {
       wrapper.appendChild(container);
       document.body.appendChild(wrapper);
       
-      // Store original viewport width to prevent responsive compensation
-      if (originalViewportWidth === null) {
-        originalViewportWidth = window.innerWidth;
-      }
-      
       // Passe HTML und Body an
       document.documentElement.style.margin = '0';
       document.documentElement.style.padding = '0';
@@ -452,24 +443,21 @@ try {
     document.body.style.width = '';
     document.body.style.height = '';
     document.body.style.display = '';
-    
-    // Reset original viewport width
-    originalViewportWidth = null;
   }
 
   /**
    * Apply or remove min-width freeze to prevent responsive compensation
-   * When zooming > 100%, set min-width to original viewport to prevent content shrinking
+   * When zooming > 100%, set min-width to the viewport to prevent content shrinking
    * When zooming <= 100%, remove min-width to allow normal responsive behavior
    */
   function applyViewportFreeze(zoomFactor) {
     const container = document.getElementById('fr-zoom-container');
     if (!container) return;
     
-    if (zoomFactor > 1 && originalViewportWidth) {
+    if (zoomFactor > 1) {
       // Zooming in: freeze content width to prevent responsive shrinking
-      // The container shrinks (viewport / zoomFactor), but content should stay at original width
-      container.style.minWidth = originalViewportWidth + 'px';
+      // The container shrinks (viewport / zoomFactor), but content should stay at viewport width
+      container.style.minWidth = '100%';
     } else {
       // Zooming out or 100%: allow normal responsive behavior
       container.style.minWidth = '';
@@ -522,13 +510,9 @@ try {
     const docZoomPointX = zoomPointX / oldFactor;
     const docZoomPointY = zoomPointY / oldFactor;
     
-    // Calculate new container size based on scaling
-    const newContainerWidth = wrapper.clientWidth / newFactor;
-    const newContainerHeight = wrapper.clientHeight / newFactor;
-    
     // Set container size and scroll overflow
-    container.style.width = newContainerWidth + 'px';
-    container.style.height = newContainerHeight + 'px';
+    container.style.width = (100 / newFactor) + '%';
+    container.style.height = (100 / newFactor) + '%';
     container.style.overflow = 'auto';
     
     // Wende Scale an
@@ -536,7 +520,7 @@ try {
     
     // Apply viewport freeze to prevent responsive compensation when zooming in
     applyViewportFreeze(newFactor);
-    
+
     // Berechne neue Scroll-Position
     requestAnimationFrame(() => {
       if (options.preserveScroll) {

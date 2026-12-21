@@ -80,9 +80,8 @@ declare global {
          */
         ipcRenderer: {
             send(channel: string, ...args: any[]): void
-            on(channel: string, listener: Function): void
+            on(channel: string, listener: Function): () => void
             removeAllListeners(channel: string): void
-            removeListener(channel: string, listener: Function): void
             invoke(channel: string, ...args: any[]): Promise<any>
         }
     }

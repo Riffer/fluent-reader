@@ -39,6 +39,10 @@ The repo of the mobile version of this app [can be found here](https://github.co
 - Hide, mark as read, or star articles automatically as they arrive with regular expression rules.
 - Fetch articles in the background and send push notifications.
 
+When a local feed has the same URL as a service subscription, the local feed
+and its articles are kept and the matching service subscription is not synced.
+Adding or importing a local feed does not add it to the service.
+
 Support for other RSS services are [under fundraising](https://github.com/yang991178/fluent-reader/issues/23). 
 
 ## Development
