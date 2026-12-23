@@ -3,8 +3,7 @@
  * 
  * Exposes P2P functionality to the renderer via window.p2p
  * 
- * Note: Peer management goes through IPC to Main Process.
- * WebRTC connections are handled directly in Renderer via p2p-connection.ts
+ * Peer management goes through IPC to the main process.
  */
 import { ipcRenderer } from "electron"
 
@@ -22,23 +21,6 @@ export interface P2PConfig {
     enabled: boolean
     receiveMode: "ask" | "allow" | "deny"
     defaultOpenAction: "article" | "browser" | "copy"
-}
-
-export interface ShareMessage {
-    type: "article-link" | "echo-request" | "echo-response"
-    senderHash: string
-    senderName: string
-    timestamp: number
-    url?: string
-    title?: string
-    echoData?: any
-}
-
-export interface ConnectionInfo {
-    peerHash: string
-    displayName: string
-    connected: boolean
-    isInitiator?: boolean
 }
 
 export const p2pBridge = {
@@ -68,12 +50,6 @@ export const p2pBridge = {
     
     // Validation
     isValidUrl: (url: string): Promise<boolean> => ipcRenderer.invoke("p2p:isValidUrl", url),
-    
-    // =========================================================================
-    // Note: WebRTC connections are managed directly in Renderer process
-    // using p2pConnectionManager from scripts/p2p-connection.ts
-    // Import and use that module directly in components
-    // =========================================================================
 }
 
 export type P2PBridge = typeof p2pBridge

@@ -74,7 +74,7 @@ export function setUtilsListeners(manager: WindowManager) {
                     }
                 )
                 if (response.response === 1) {
-                    clipboard.writeText(`${title}: ${content}`)
+                    await clipboard.writeText(`${title}: ${content}`)
                 }
             } else {
                 dialog.showErrorBox(title, content)
@@ -167,7 +167,7 @@ export function setUtilsListeners(manager: WindowManager) {
     // ContentView handles its own errors and keyboard events via IPC
 
     ipcMain.handle("write-clipboard", (_, text) => {
-        clipboard.writeText(text)
+        return clipboard.writeText(text)
     })
 
     ipcMain.handle("close-window", () => {

@@ -33,7 +33,7 @@ mac:
         - pt_BR
         - pt_PT
         - cs
-    minimumSystemVersion: 10.15.0
+    minimumSystemVersion: "13.0"
 mas:
     entitlements: build/entitlements.mas.plist
     entitlementsInherit: build/entitlements.mas.inherit.plist

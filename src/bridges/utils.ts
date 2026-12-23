@@ -24,6 +24,7 @@ const utilsBridge = {
 
     showErrorBox: (title: string, content: string, copy?: string) => {
         ipcRenderer.invoke("show-error-box", title, content, copy)
+            .catch(error => console.error("Failed to show error box:", error))
     },
 
     showMessageBox: async (
@@ -86,6 +87,7 @@ const utilsBridge = {
 
     writeClipboard: (text: string) => {
         ipcRenderer.invoke("write-clipboard", text)
+            .catch(error => console.error("Failed to write to clipboard:", error))
     },
 
     closeWindow: () => {

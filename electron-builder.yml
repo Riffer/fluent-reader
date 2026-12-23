@@ -35,6 +35,7 @@ directories:
     output: "./bin/${platform}/${arch}/"
 mac:
     darkModeSupport: true
+    minimumSystemVersion: "13.0"
     target:
         - dmg
     category: public.app-category.news
