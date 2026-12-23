@@ -13,7 +13,7 @@
  * - Other views prefetch next/previous articles
  * - When user navigates, views are swapped instantly if target is cached
  */
-import { ipcMain, BrowserWindow, Menu, clipboard, shell, nativeImage, net, app } from "electron"
+import { ipcMain, BrowserWindow, Menu, clipboard, ClipboardItem, shell, nativeImage, net, app } from "electron"
 import type { MenuItemConstructorOptions, Input } from "electron"
 import { CachedContentView, NavigationSettings, CachedViewStatus } from "./cached-content-view"
 import { isMobileUserAgentEnabled, isVisualZoomEnabled } from "./settings"
@@ -639,7 +639,7 @@ export class ContentViewPool {
                 menuItems.push({
                     label: "Kopieren",
                     accelerator: "CmdOrCtrl+C",
-                    click: () => clipboard.writeText(params.selectionText)
+                    click: () => this.copyTextToClipboard(params.selectionText)
                 })
                 menuItems.push({
                     label: "Im Web suchen",
@@ -659,7 +659,7 @@ export class ContentViewPool {
                 })
                 menuItems.push({
                     label: "Link-Adresse kopieren",
-                    click: () => clipboard.writeText(params.linkURL)
+                    click: () => this.copyTextToClipboard(params.linkURL)
                 })
                 menuItems.push({ type: "separator" })
             }
@@ -680,7 +680,7 @@ export class ContentViewPool {
                 })
                 menuItems.push({
                     label: "Bild-URL kopieren",
-                    click: () => clipboard.writeText(params.srcURL)
+                    click: () => this.copyTextToClipboard(params.srcURL)
                 })
                 menuItems.push({ type: "separator" })
             }
@@ -720,6 +720,10 @@ export class ContentViewPool {
         })
     }
     
+    private copyTextToClipboard(text: string): void {
+        clipboard.writeText(text).catch(err => log.error("Failed to copy text:", err))
+    }
+
     /**
      * Save image to file
      */
@@ -803,7 +807,9 @@ export class ContentViewPool {
             })
             
             const image = nativeImage.createFromBuffer(response)
-            clipboard.writeImage(image)
+            await clipboard.write([
+                new ClipboardItem({ "image/png": new Blob([image.toPNG()]) })
+            ])
         } catch (err) {
             log.error("Failed to copy image:", err)
         }

@@ -2,8 +2,7 @@
  * P2P Share Module - Main Process
  * 
  * Handles peer-to-peer article link sharing between Fluent Reader instances.
- * Note: WebRTC connections are managed in the renderer process via simple-peer.
- * This module handles peer configuration storage and IPC coordination only.
+ * This module handles peer configuration storage and IPC coordination.
  */
 import { ipcMain, BrowserWindow } from "electron"
 import * as crypto from "crypto"
@@ -25,16 +24,6 @@ export interface P2PConfig {
     enabled: boolean
     receiveMode: "ask" | "allow" | "deny"
     defaultOpenAction: "article" | "browser" | "copy"
-}
-
-export interface ShareMessage {
-    type: "article-link" | "echo-request" | "echo-response"
-    senderHash: string
-    senderName: string
-    timestamp: number
-    url?: string
-    title?: string
-    echoData?: any
 }
 
 // Storage Management
@@ -180,7 +169,7 @@ export function updatePeerLastSeen(peerHash: string): void {
     }
 }
 
-// IPC Handlers (peer management only - WebRTC runs in renderer)
+// IPC Handlers
 export function registerP2PIpcHandlers(): void {
     ipcMain.handle("p2p:getConfig", () => p2pConfig)
     
