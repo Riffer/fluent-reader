@@ -5,7 +5,7 @@ const test = require("node:test")
 const vm = require("node:vm")
 const ts = require("typescript")
 
-function createGReader(responses) {
+function createGReader(responses, options = {}) {
     class RSSSource {
         constructor(url, name) {
             this.url = url
@@ -19,8 +19,8 @@ function createGReader(responses) {
         "../group": {},
         "../source": { RSSSource },
         "../item": {},
-        "../../utils": {},
-        "../rule": {},
+        "../../utils": options.utils || {},
+        "../rule": options.rule || {},
     }
     const source = fs.readFileSync(path.join(__dirname, "..", "src", "scripts", "models", "services", "greader.ts"), "utf8")
     const compiled = ts.transpileModule(source, {
@@ -35,14 +35,15 @@ function createGReader(responses) {
         },
         Headers,
         URLSearchParams,
+        console,
         fetch: async (url, options) => {
             calls.push({ url, options })
             assert.ok(responses.length, `Unexpected request: ${url}`)
             return responses.shift()
         },
     })
-    const configs = { type: 3, endpoint: "https://example.test/api", auth: "test-auth" }
-    const run = thunk => thunk(() => {}, () => ({ service: configs }))
+    const configs = { type: 3, endpoint: "https://example.test/api", auth: "test-auth", fetchLimit: 100 }
+    const run = thunk => thunk(() => {}, () => ({ service: configs, sources: options.sources || {} }))
     return { hooks: exports.gReaderServiceHooks, run, calls, configs }
 }
 
@@ -114,4 +115,35 @@ test("does not enable automatic group sync for the separate Inoreader integratio
     client.configs.type = 4
     const [, groups] = await client.run(client.hooks.updateSources())
     assert.equal(groups, undefined)
+})
+
+test("sends GReader rule changes only for articles actually inserted", async () => {
+    const dom = {
+        body: { innerHTML: "Article" },
+        documentElement: { textContent: "Article" },
+        createElement: () => ({ setAttribute() {} }),
+        head: { append() {} },
+        querySelector: () => null,
+    }
+    const makeEntry = id => ({
+        id: `tag:example/item/${id}`, origin: { streamId: "feed/1" },
+        summary: { content: "Article" }, title: "Article",
+        canonical: [{ href: "https://example.test/article" }],
+        published: 1735689600, crawlTimeMsec: "1735689600000", categories: [],
+    })
+    const client = createGReader([
+        json({ items: [makeEntry("42"), makeEntry("43")] }),
+        text("OK"),
+    ], {
+        sources: { 1: { sid: 1, serviceRef: "feed/1", rules: [{}] } },
+        utils: { domParser: { parseFromString: () => dom } },
+        rule: { SourceRule: { applyAll: (_, entry) => { entry.hasRead = true } } },
+    })
+    const [items, , onInserted] = await client.run(client.hooks.fetchItems())
+    assert.equal(items.length, 2)
+    assert.equal(client.calls.length, 1)
+    onInserted(items[1])
+    assert.equal(client.calls.length, 2)
+    assert.equal(client.calls[1].options.body.get("i"), "43")
+    assert.equal(client.calls[1].options.body.get("a"), "user/-/state/com.google/read")
 })

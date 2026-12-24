@@ -280,7 +280,11 @@ function rowToItem(row: ItemRow): RSSItem {
     } as RSSItem
 }
 
-export async function insertItems(items: RSSItem[]): Promise<RSSItem[]> {
+export async function insertItems(
+    items: RSSItem[],
+    deduplicateGReader = false,
+    onInserted?: (item: RSSItem) => void
+): Promise<RSSItem[]> {
     console.log(`[insertItems] Attempting to insert ${items.length} items`)
     if (items.length > 0) {
         console.log(`[insertItems] First item: "${items[0].title?.substring(0, 50)}..." (date=${items[0].date?.toISOString()})`)
@@ -313,13 +317,16 @@ export async function insertItems(items: RSSItem[]): Promise<RSSItem[]> {
     
     // Use SQLite for insert via window.db bridge
     const rows = validItems.map(itemToRow)
-    const insertedIds = await window.db.items.insertMany(rows)
+    const insertedRows = deduplicateGReader
+        ? await window.db.items.insertGReaderMany(rows)
+        : (await window.db.items.insertMany(rows)).map((id, index) => ({ index, id }))
     
     // Update items with their new IDs
-    const inserted = validItems.map((item, index) => ({
-        ...item,
-        _id: insertedIds[index]
-    }))
+    const inserted = insertedRows.map(({ index, id }) => {
+        const item = validItems[index]
+        onInserted?.(item)
+        return { ...item, _id: id }
+    })
     
     console.log(`[insertItems] Successfully inserted ${inserted.length} items`)
     return inserted

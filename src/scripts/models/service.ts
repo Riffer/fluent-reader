@@ -35,7 +35,7 @@ export interface ServiceHooks {
     authenticate?: (configs: ServiceConfigs) => Promise<boolean>
     reauthenticate?: (configs: ServiceConfigs) => Promise<ServiceConfigs>
     updateSources?: () => AppThunk<Promise<[RSSSource[], Map<string, string | null>]>>
-    fetchItems?: () => AppThunk<Promise<[RSSItem[], ServiceConfigs]>>
+    fetchItems?: () => AppThunk<Promise<[RSSItem[], ServiceConfigs, ((item: RSSItem) => void)?]>>
     syncItems?: () => AppThunk<Promise<[Set<string>, Set<string>]>>
     markRead?: (item: RSSItem) => AppThunk
     markUnread?: (item: RSSItem) => AppThunk
@@ -428,9 +428,9 @@ function fetchItems(
     background: boolean
 ): AppThunk<Promise<void>> {
     return async (dispatch, getState) => {
-        const [items, configs] = await dispatch(hook())
+        const [items, configs, onInserted] = await dispatch(hook())
         if (items.length > 0) {
-            const inserted = await insertItems(items)
+            const inserted = await insertItems(items, configs.type === SyncService.GReader, onInserted)
             dispatch(fetchItemsSuccess(inserted.reverse(), getState().items))
             if (background) {
                 for (let item of inserted) {

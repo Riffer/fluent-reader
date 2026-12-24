@@ -8,14 +8,14 @@ const ts = require("typescript")
 function createSync(initialSources, remoteSources, groupsMap, options = {}) {
     const state = {
         sources: Object.fromEntries(initialSources.map(source => [source.sid, source])),
-        service: { type: 1 },
+        service: { type: options.serviceType || 1 },
         app: { sourceInit: true, settings: { saving: true } },
         groups: options.groups || [],
         items: {},
     }
     const rows = new Map(initialSources.map(source => [source.url, { ...source }]))
     const calls = { inserts: 0, deletes: 0, updates: 0, groups: 0, failures: 0 }
-    const activity = { subscriptions: [], localAdds: [], prompts: 0, errors: [], groupWrites: [], versions: new Map(), pending: new Set() }
+    const activity = { subscriptions: [], localAdds: [], prompts: 0, errors: [], groupWrites: [], versions: new Map(), pending: new Set(), insertCalls: [], actions: [], notifications: [], attention: 0 }
     let nextId = 100
     const hooks = {
         updateSources: () => async () => {
@@ -28,7 +28,7 @@ function createSync(initialSources, remoteSources, groupsMap, options = {}) {
             return [remoteSources, groupsMap]
         },
         syncItems: () => async () => [new Set(), new Set()],
-        fetchItems: () => async () => [[], state.service],
+        fetchItems: () => async () => [options.fetchedItems || [], state.service, options.onInserted],
         subscribeSource: url => async () => {
             activity.subscriptions.push(url)
             return { url, name: "Server feed", serviceRef: "feed/42" }
@@ -72,14 +72,26 @@ function createSync(initialSources, remoteSources, groupsMap, options = {}) {
         utils: {
             showMessageBox: async () => { activity.prompts++; return options.upload !== false },
             showErrorBox: (...args) => activity.errors.push(args),
+            requestAttention: () => { activity.attention++ },
         },
     }
     const imports = {
         "react-intl-universal": { default: { get: key => key } },
-        "../../schema-types": { SyncService: { GReader: 1 } },
+        "../../schema-types": { SyncService: { GReader: 1, Inoreader: 2 } },
         "../utils": { ActionStatus: { Request: 0, Success: 1, Failure: 2 } },
-        "./item": {},
-        "./app": { saveSettings: () => () => {} },
+        "./item": {
+            insertItems: async (items, deduplicate, onInserted) => {
+                activity.insertCalls.push({ deduplicate, onInserted })
+                const inserted = options.insertedItems || items
+                for (const item of inserted) onInserted?.(item)
+                return inserted
+            },
+            fetchItemsSuccess: items => ({ type: "FETCH_SUCCESS", items }),
+        },
+        "./app": {
+            saveSettings: () => () => {},
+            pushNotification: item => () => { activity.notifications.push(item) },
+        },
         "./source": sourceModule,
         "./group": {
             createSourceGroup: name => () => {
@@ -134,6 +146,7 @@ function createSync(initialSources, remoteSources, groupsMap, options = {}) {
     })
     const dispatch = action => {
         if (typeof action === "function") return action(dispatch, () => state)
+        activity.actions.push(action)
         if (action.type === "ADD") {
             state.sources[action.source.sid] = action.source
             state.groups.push({ isMultiple: false, sids: [action.source.sid] })
@@ -141,7 +154,7 @@ function createSync(initialSources, remoteSources, groupsMap, options = {}) {
         if (action.type === "SYNC_SERVICE" && action.status === 2) calls.failures++
         return action
     }
-    return { run: () => dispatch(module.exports.syncWithService()), dispatch, service: module.exports, state, rows, calls, activity }
+    return { run: (background = false) => dispatch(module.exports.syncWithService(background)), dispatch, service: module.exports, state, rows, calls, activity }
 }
 
 test("keeps local feeds and articles when the server has the same URL", async () => {
@@ -165,6 +178,56 @@ test("inserts a duplicated server URL only once", async () => {
     assert.equal(sync.calls.inserts, 1)
     assert.equal(sync.calls.failures, 0)
     assert.equal(sync.rows.get(remote[0].url).serviceRef, "feed/1")
+})
+
+test("uses GReader deduplication and only publishes newly inserted items", async () => {
+    const existing = { sid: 1, url: "https://example.test/feed", serviceRef: "feed/1" }
+    const duplicate = { serviceRef: "42", notify: true }
+    const inserted = { serviceRef: "43", notify: true }
+    const callbacks = []
+    const sync = createSync([existing], [existing], null, {
+        fetchedItems: [duplicate, inserted],
+        insertedItems: [inserted],
+        onInserted: item => callbacks.push(item),
+    })
+
+    await sync.run(true)
+    assert.equal(sync.calls.failures, 0)
+    assert.equal(sync.activity.insertCalls[0].deduplicate, true)
+    assert.deepEqual(sync.activity.actions.find(action => action.type === "FETCH_SUCCESS").items, [inserted])
+    assert.deepEqual(sync.activity.notifications, [inserted])
+    assert.deepEqual(callbacks, [inserted])
+    assert.equal(sync.activity.attention, 1)
+})
+
+test("does not notify for an all-duplicate GReader batch", async () => {
+    const existing = { sid: 1, url: "https://example.test/feed", serviceRef: "feed/1" }
+    const callbacks = []
+    const sync = createSync([existing], [existing], null, {
+        fetchedItems: [{ serviceRef: "42", notify: true }],
+        insertedItems: [],
+        onInserted: item => callbacks.push(item),
+    })
+
+    await sync.run(true)
+    assert.equal(sync.calls.failures, 0)
+    assert.equal(sync.activity.insertCalls[0].deduplicate, true)
+    assert.equal(sync.activity.actions.find(action => action.type === "FETCH_SUCCESS").items.length, 0)
+    assert.equal(sync.activity.notifications.length, 0)
+    assert.equal(callbacks.length, 0)
+    assert.equal(sync.activity.attention, 0)
+})
+
+test("does not enable GReader deduplication for Inoreader", async () => {
+    const existing = { sid: 1, url: "https://example.test/feed", serviceRef: "feed/1" }
+    const sync = createSync([existing], [existing], null, {
+        serviceType: 2,
+        fetchedItems: [{ serviceRef: "42" }],
+    })
+
+    await sync.run()
+    assert.equal(sync.calls.failures, 0)
+    assert.equal(sync.activity.insertCalls[0].deduplicate, false)
 })
 
 test("retains the existing server reference when duplicate URLs are returned", async () => {

@@ -485,7 +485,10 @@ export function getOrCreateP2PFeed(
         textDir: 0, // SourceTextDirection.LTR
         hidden: 0, // SQLite boolean (0 = false)
         mobileMode: 0, // SQLite boolean (0 = false)
-        persistCookies: 0 // SQLite boolean (0 = false)
+        persistCookies: 0, // SQLite boolean (0 = false)
+        translateTo: null,
+        translationMode: 0,
+        sortAscending: 0
     })
     
     return { sid, created: true }
@@ -581,6 +584,14 @@ export function insertItem(item: Omit<ItemRow, "_id">): number {
 }
 
 export function insertItems(items: Omit<ItemRow, "_id">[]): number[] {
+    return insertItemsInternal(items, false).map(result => result.id)
+}
+
+export function insertGReaderItems(items: Omit<ItemRow, "_id">[]): { index: number, id: number }[] {
+    return insertItemsInternal(items, true)
+}
+
+function insertItemsInternal(items: Omit<ItemRow, "_id">[], deduplicate: boolean): { index: number, id: number }[] {
     if (!db) throw new Error("Database not initialized")
     if (items.length === 0) return []
     
@@ -588,10 +599,19 @@ export function insertItems(items: Omit<ItemRow, "_id">[]): number[] {
         INSERT INTO items (source, title, link, date, fetchedDate, thumb, content, snippet, creator, hasRead, starred, hidden, notify, serviceRef)
         VALUES (@source, @title, @link, @date, @fetchedDate, @thumb, @content, @snippet, @creator, @hasRead, @starred, @hidden, @notify, @serviceRef)
     `)
+    const findExisting = deduplicate
+        ? db.prepare("SELECT 1 FROM items WHERE source = ? AND serviceRef = ? LIMIT 1")
+        : null
     
     const insertMany = db.transaction((items: Omit<ItemRow, "_id">[]) => {
-        const ids: number[] = []
-        for (const item of items) {
+        const inserted: { index: number, id: number }[] = []
+        for (const [index, item] of items.entries()) {
+            if (findExisting) {
+                if (typeof item.serviceRef !== "string" || !item.serviceRef) {
+                    throw new Error("GReader item is missing its server ID")
+                }
+                if (findExisting.get(item.source, item.serviceRef)) continue
+            }
             const result = stmt.run({
                 source: item.source,
                 title: item.title,
@@ -608,9 +628,9 @@ export function insertItems(items: Omit<ItemRow, "_id">[]): number[] {
                 notify: item.notify,
                 serviceRef: item.serviceRef ?? null
             })
-            ids.push(result.lastInsertRowid as number)
+            inserted.push({ index, id: result.lastInsertRowid as number })
         }
-        return ids
+        return inserted
     })
     
     return insertMany(items)
@@ -1279,6 +1299,7 @@ export function setupDatabaseIPC(): void {
     ipcMain.handle("db:items:getSize", () => getItemSize())
     ipcMain.handle("db:items:insert", (_, item) => insertItem(item))
     ipcMain.handle("db:items:insertMany", (_, items) => insertItems(items))
+    ipcMain.handle("db:items:insertGReaderMany", (_, items) => insertGReaderItems(items))
     ipcMain.handle("db:items:update", (_, id: number, updates) => updateItem(id, updates))
     ipcMain.handle("db:items:delete", (_, id: number) => deleteItem(id))
     ipcMain.handle("db:items:deleteBySource", (_, sourceId: number) => deleteItemsBySource(sourceId))

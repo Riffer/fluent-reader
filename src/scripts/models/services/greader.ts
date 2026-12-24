@@ -247,6 +247,7 @@ export const gReaderServiceHooks: ServiceHooks = {
         const state = getState()
         const configs = state.service as GReaderConfigs
         const items = new Array()
+        const ruleUpdates = new WeakMap<RSSItem, () => void>()
         let fetchedItems: any[]
         let continuation: string
         do {
@@ -341,20 +342,16 @@ export const gReaderServiceHooks: ServiceHooks = {
                     const hasRead = item.hasRead
                     const starred = item.starred
                     SourceRule.applyAll(source.rules, item)
-                    if (item.hasRead !== hasRead)
-                        editTag(
-                            configs,
-                            item.serviceRef,
-                            READ_TAG,
-                            item.hasRead
-                        )
-                    if (item.starred !== starred)
-                        editTag(
-                            configs,
-                            item.serviceRef,
-                            STAR_TAG,
-                            item.starred
-                        )
+                    const syncRules = () => {
+                        if (item.hasRead !== hasRead)
+                            editTag(configs, item.serviceRef, READ_TAG, item.hasRead)
+                                .catch(error => console.error("Failed to sync read rule:", error))
+                        if (item.starred !== starred)
+                            editTag(configs, item.serviceRef, STAR_TAG, item.starred)
+                                .catch(error => console.error("Failed to sync starred rule:", error))
+                    }
+                    if (configs.type === SyncService.GReader) ruleUpdates.set(item, syncRules)
+                    else syncRules()
                 }
                 parsedItems.push(item)
             })
@@ -363,7 +360,7 @@ export const gReaderServiceHooks: ServiceHooks = {
                     parsedItems[0].fetchedDate.getTime() / 1000
                 )
             }
-            return [parsedItems, configs]
+            return [parsedItems, configs, (item: RSSItem) => ruleUpdates.get(item)?.()]
         } else {
             return [[], configs]
         }

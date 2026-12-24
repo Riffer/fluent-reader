@@ -127,6 +127,9 @@ const dbBridge = {
         
         insertMany: (items: Omit<ItemRow, "_id">[]): Promise<number[]> => 
             ipcRenderer.invoke("db:items:insertMany", items),
+
+        insertGReaderMany: (items: Omit<ItemRow, "_id">[]): Promise<{ index: number, id: number }[]> =>
+            ipcRenderer.invoke("db:items:insertGReaderMany", items),
         
         update: (id: number, updates: Partial<ItemRow>): Promise<void> => 
             ipcRenderer.invoke("db:items:update", id, updates),
