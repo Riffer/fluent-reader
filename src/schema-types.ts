@@ -97,6 +97,7 @@ export type SchemaTypes = {
     serviceConfigs: ServiceConfigs
     filterType: number
     listViewConfigs: ViewConfigs
+    youtubeAutoplayEnabled: boolean
     // P2P settings
     p2pCollectLinks: boolean
     p2pRoomCode: string | null

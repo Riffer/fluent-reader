@@ -50,6 +50,8 @@
         "subscriptions": "Abonnements"
     },
     "article": {
+        "loadYoutube": "YouTube-Video abspielen",
+        "autoPlayYoutube": "YouTube-Videos automatisch abspielen",
         "error": "Fehler beim Laden des Artikels.",
         "reload": "Neu laden?",
         "empty": "Keine Artikel vorhanden",

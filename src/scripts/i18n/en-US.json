@@ -51,6 +51,8 @@
         "subscriptions": "Subscriptions"
     },
     "article": {
+        "loadYoutube": "Play YouTube video",
+        "autoPlayYoutube": "Play YouTube videos automatically",
         "error": "Failed to load article.",
         "reload": "Reload?",
         "empty": "No articles",

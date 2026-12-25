@@ -288,6 +288,17 @@ export function isMobileUserAgentEnabled(): boolean {
     return store.get(MOBILE_USER_AGENT_STORE_KEY, false) as boolean
 }
 
+const YOUTUBE_AUTOPLAY_STORE_KEY = "youtubeAutoplayEnabled"
+export function isYouTubeAutoplayEnabled(): boolean {
+    return store.get(YOUTUBE_AUTOPLAY_STORE_KEY, false)
+}
+ipcMain.on("get-youtube-autoplay", event => {
+    event.returnValue = isYouTubeAutoplayEnabled()
+})
+ipcMain.handle("set-youtube-autoplay", (_, enabled: boolean) => {
+    store.set(YOUTUBE_AUTOPLAY_STORE_KEY, enabled)
+})
+
 // P2P Room persistence
 const P2P_ROOM_CODE_STORE_KEY = "p2pRoomCode"
 const P2P_DISPLAY_NAME_STORE_KEY = "p2pDisplayName"

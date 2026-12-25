@@ -5,6 +5,7 @@ import { RootState } from "./reducer"
 import Parser from "rss-parser"
 import Url from "url"
 import { SearchEngines } from "../schema-types"
+import { MediaRssItem, mediaRssFields } from "./media-rss"
 
 export enum ActionStatus {
     Request,
@@ -29,11 +30,12 @@ const rssParser = new Parser({
             "image",
             ["content:encoded", "fullContent"],
             ["media:content", "mediaContent", { keepArray: true }],
+            ...mediaRssFields,
         ],
     },
 })
 type extractGeneric<Type> = Type extends Parser<infer _, infer U> ? U : never
-export type MyParserItem = extractGeneric<typeof rssParser> & Parser.Item
+export type MyParserItem = extractGeneric<typeof rssParser> & Parser.Item & MediaRssItem
 
 const CHARSET_RE = /charset=([^()<>@,;:\"/[\]?.=\s]*)/i
 const XML_ENCODING_RE = /^<\?xml.+encoding="(.+?)".*?\?>/i
