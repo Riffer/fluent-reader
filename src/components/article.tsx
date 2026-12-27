@@ -21,6 +21,7 @@ import {
 } from "../scripts/models/source"
 import { shareSubmenu } from "./context-menu"
 import { platformCtrl, decodeFetchResponse } from "../scripts/utils"
+import { getYouTubeVideoId } from "../scripts/youtube"
 import { P2PShareDialog } from "./p2p-share-dialog-lan"
 import { 
     setOverlayVisible, 
@@ -103,6 +104,7 @@ type ArticleState = {
     extractorTitle?: string
     extractorDate?: Date
     showZoomOverlay: boolean
+    youtubeAutoplayEnabled: boolean
     nsfwCleanupEnabled: boolean
     autoCookieConsentEnabled: boolean
     redditGalleryExpandEnabled: boolean  // Reddit Gallery: Auto-expand carousel to show all images
@@ -265,6 +267,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             isLoadingFull: false,
             appPath: "",
             showZoomOverlay: window.settings.getZoomOverlay(),
+            youtubeAutoplayEnabled: window.settings.getYouTubeAutoplay(),
             nsfwCleanupEnabled: window.settings.getNsfwCleanup(),
             autoCookieConsentEnabled: window.settings.getAutoCookieConsent(),
             redditGalleryExpandEnabled: window.settings.getRedditGalleryExpand(),
@@ -573,7 +576,10 @@ class Article extends React.Component<ArticleProps, ArticleState> {
         }
         
         // Apply Google Translate URL transformation if configured
-        const effectiveUrl = this.applyTranslationModeToUrl(url);
+        const targetUrl = url === this.props.item.link && getYouTubeVideoId(url)
+            ? this.generateArticleHtml(this.props.item, this.props.source)
+            : url;
+        const effectiveUrl = this.applyTranslationModeToUrl(targetUrl);
         
         const settings = this.getNavigationSettings();
         const { articleIndex = -1, listLength = 0, feedId = null, menuKey = null } = this.props;
@@ -661,6 +667,16 @@ class Article extends React.Component<ArticleProps, ArticleState> {
         window.settings.setZoomOverlay(newValue);
         this.setState({ showZoomOverlay: newValue });
         this.sendZoomOverlaySettingToContentView(newValue);
+    }
+
+    private toggleYouTubeAutoplay = async () => {
+        const enabled = !this.state.youtubeAutoplayEnabled
+        try {
+            await window.settings.setYouTubeAutoplay(enabled)
+            if (this._isMounted) this.setState({ youtubeAutoplayEnabled: enabled })
+        } catch (error) {
+            console.error("[Article] Failed to save YouTube autoplay setting:", error)
+        }
     }
 
     /**
@@ -997,7 +1013,9 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             translateTo: source.translateTo  // Pass translation target language
         };
         
-        if (openTarget === SourceOpenTarget.Webpage) {
+        if (openTarget !== SourceOpenTarget.External && getYouTubeVideoId(item.link)) {
+            url = this.generateArticleHtml(item, source);
+        } else if (openTarget === SourceOpenTarget.Webpage) {
             // Webpage mode: Use the article link
             url = item.link;
         } else if (openTarget === SourceOpenTarget.FullContent) {
@@ -1039,7 +1057,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             // Use the prefetch article's source ID as feedId, not the current article's
             String(item.source),
             settings,
-            articleInfo,
+            getYouTubeVideoId(item.link) ? null : articleInfo,
             menuKey
         );
     }
@@ -1100,7 +1118,9 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             translateTo: source.translateTo  // Pass translation target language
         };
         
-        if (openTarget === SourceOpenTarget.Webpage) {
+        if (openTarget !== SourceOpenTarget.External && getYouTubeVideoId(item.link)) {
+            url = this.generateArticleHtml(item, source);
+        } else if (openTarget === SourceOpenTarget.Webpage) {
             // Webpage mode: Use the article link
             url = item.link;
         } else if (openTarget === SourceOpenTarget.FullContent) {
@@ -1135,7 +1155,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             url,
             String(item.source),
             settings,
-            articleInfo,
+            getYouTubeVideoId(item.link) ? null : articleInfo,
             menuKey
         );
     }
@@ -1146,6 +1166,17 @@ class Article extends React.Component<ArticleProps, ArticleState> {
      */
     private generateArticleHtml = (item: RSSItem, source: RSSSource): string => {
         const articleContent = item.content || '';
+        const videoId = getYouTubeVideoId(item.link);
+        const thumbnail = item.thumb || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '');
+        const videoLabel = intl.get("article.loadYoutube");
+        const videoHtml = videoId ? `
+        <div class="youtube-preview">
+            <button type="button" class="youtube-play" aria-label="${this.escapeHtml(videoLabel)}">
+                <img src="${this.escapeHtml(thumbnail)}" alt="" onerror="this.style.display='none'">
+                <span class="youtube-play-icon" aria-hidden="true">&#9654;</span>
+                <span class="youtube-play-label">${this.escapeHtml(videoLabel)}</span>
+            </button>
+        </div>` : '';
         
         // Normalize RSS content - extract images and text separately
         const { images, textParagraphs } = this.normalizeRssContent(articleContent);
@@ -1235,6 +1266,15 @@ body.vertical { writing-mode: vertical-rl; padding-right: 96px; overflow: scroll
 a { color: var(--primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
+.youtube-preview { position: relative; width: 100%; max-width: 800px; aspect-ratio: 16 / 9; background: #111; }
+.youtube-play { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; color: white; background: #111; cursor: pointer; }
+.youtube-play[hidden] { display: none; }
+#main .youtube-play img { width: 100%; height: 100%; object-fit: cover; }
+.youtube-play-icon { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 0.5rem 1rem; border-radius: 0.5rem; background: #c00; font-size: 2rem; }
+.youtube-play-label { position: absolute; bottom: 0; left: 0; right: 0; padding: 0.5rem; background: #000b; text-align: center; }
+.youtube-play:focus-visible { outline: 3px solid #4ba0e1; outline-offset: 3px; }
+.youtube-preview iframe { width: 100%; height: 100%; border: 0; }
+
 /* Dark mode */
 @media (prefers-color-scheme: dark) {
     :root { --gray: #a19f9d; --primary: #4ba0e1; }
@@ -1256,10 +1296,27 @@ a:hover { text-decoration: underline; }
     <div id="main">
         <p class="title">${this.escapeHtml(item.title)}</p>
         <p class="date">${this.escapeHtml(dateStr)}</p>
+        ${videoHtml}
         ${normalizedContent}
     </div>
     <script>
 (function() {
+    const videoButton = document.querySelector('.youtube-play');
+    if (videoButton) {
+        const playVideo = () => {
+            if (videoButton.hidden) return;
+            const frame = document.createElement('iframe');
+            frame.src = 'https://www.youtube.com/embed/${videoId}?autoplay=1&origin=https%3A%2F%2Fme.hyliu.fluentreader';
+            frame.title = videoButton.getAttribute('aria-label');
+            frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+            frame.allowFullscreen = true;
+            frame.dataset.youtubePreview = 'true';
+            videoButton.hidden = true;
+            videoButton.parentElement.appendChild(frame);
+        };
+        videoButton.addEventListener('click', playVideo);
+        document.addEventListener('cvp-start-youtube-preview', playVideo);
+    }
     // Fix relative URLs
     const baseUrl = "${this.escapeHtml(item.link)}";
     let baseEl = document.createElement('base');
@@ -2038,6 +2095,14 @@ a:hover { text-decoration: underline; }
                             canCheck: true,
                             checked: this.state.showZoomOverlay,
                             onClick: this.toggleZoomOverlay,
+                        },
+                        {
+                            key: "toggleYouTubeAutoplay",
+                            text: intl.get("article.autoPlayYoutube"),
+                            iconProps: { iconName: this.state.youtubeAutoplayEnabled ? "CheckMark" : "" },
+                            canCheck: true,
+                            checked: this.state.youtubeAutoplayEnabled,
+                            onClick: this.toggleYouTubeAutoplay,
                         },
                         {
                             key: "toggleMobileMode",
@@ -3280,6 +3345,19 @@ a:hover { text-decoration: underline; }
     }
     loadFull = async () => {
         if (!this._isMounted) return
+
+        if (getYouTubeVideoId(this.props.item.link)) {
+            this.setState({
+                fullContent: this.props.item.content || " ",
+                loaded: false,
+                error: false,
+                isLoadingFull: false,
+                contentVisible: false,
+                extractorTitle: undefined,
+                extractorDate: undefined
+            }, () => this.initializeContentView())
+            return
+        }
         
         if (this._isMounted) {
             this.setState({ loaded: false, error: false, isLoadingFull: true })
@@ -3736,7 +3814,7 @@ a:hover { text-decoration: underline; }
 
     articleView = () => {
         // For Local Mode (RSS content), use the simplified normalized HTML
-        if (!this.isFullContentMode) {
+        if (!this.isFullContentMode || getYouTubeVideoId(this.props.item.link)) {
             return this.generateArticleHtml(this.props.item, this.props.source);
         }
         

@@ -173,6 +173,13 @@ const settingsBridge = {
         ipcRenderer.invoke("set-mobile-user-agent", flag)
     },
 
+    getYouTubeAutoplay: (): boolean => {
+        return ipcRenderer.sendSync("get-youtube-autoplay")
+    },
+    setYouTubeAutoplay: (enabled: boolean): Promise<void> => {
+        return ipcRenderer.invoke("set-youtube-autoplay", enabled)
+    },
+
     getAll: () => {
         return ipcRenderer.sendSync("get-all-settings") as Object
     },

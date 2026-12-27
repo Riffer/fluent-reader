@@ -41,6 +41,13 @@ The repo of the mobile version of this app [can be found here](https://github.co
 - Hide, mark as read, or star articles automatically as they arrive with regular expression rules.
 - Fetch articles in the background and send push notifications.
 
+Articles linking directly to YouTube videos or Shorts show a thumbnail instead
+of starting the player automatically. The thumbnail is loaded from the feed or
+YouTube; the player is loaded only when selected. The article Tools menu can
+optionally start the video when its article becomes visible; background
+prefetching never starts it. Playback stops when leaving the article. This does
+not change videos embedded in other websites.
+
 When a local feed has the same URL as a service subscription, the local feed
 and its articles are kept and the matching service subscription is not synced.
 When using a Google Reader-compatible service, you can choose to add new feeds

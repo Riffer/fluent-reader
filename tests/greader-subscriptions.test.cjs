@@ -1,11 +1,13 @@
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
+const os = require("node:os")
 const path = require("node:path")
 const test = require("node:test")
 const vm = require("node:vm")
 const ts = require("typescript")
+const webpack = require("webpack")
 
-function createGReader(responses) {
+function createGReader(responses, productionBundle) {
     class RSSSource {
         constructor(url, name) {
             this.url = url
@@ -23,12 +25,14 @@ function createGReader(responses) {
         "../rule": {},
     }
     const source = fs.readFileSync(path.join(__dirname, "..", "src", "scripts", "models", "services", "greader.ts"), "utf8")
-    const compiled = ts.transpileModule(source, {
+    const compiled = productionBundle || ts.transpileModule(source, {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 },
     }).outputText
     const exports = {}
+    const module = { exports }
     vm.runInNewContext(compiled, {
         exports,
+        module,
         require: name => {
             if (!(name in imports)) throw new Error(`Unexpected import: ${name}`)
             return imports[name]
@@ -43,7 +47,7 @@ function createGReader(responses) {
     })
     const configs = { type: 3, endpoint: "https://example.test/api", auth: "test-auth" }
     const run = thunk => thunk(() => {}, () => ({ service: configs }))
-    return { hooks: exports.gReaderServiceHooks, run, calls, configs }
+    return { hooks: module.exports.gReaderServiceHooks, run, calls, configs }
 }
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
@@ -105,6 +109,46 @@ test("returns GReader groups on every sync and distinguishes missing category da
     assert.equal(groups.get("feed/2"), null)
     assert.equal(groups.has("feed/3"), false)
     assert.equal(groups.has("feed/4"), false)
+})
+
+test("imports FreshRSS categories in the minified production bundle", async () => {
+    const output = fs.mkdtempSync(path.join(os.tmpdir(), "fluent-greader-test-"))
+    try {
+        const renderer = require("../webpack.config.js")[2]
+        const config = {
+            ...renderer,
+            mode: "production",
+            target: "node",
+            entry: path.join(__dirname, "..", "src", "scripts", "models", "services", "greader.ts"),
+            devtool: false,
+            plugins: [],
+            externals: Object.fromEntries([
+                "react-intl-universal", "../../../schema-types", "../source",
+                "../item", "../../utils", "../rule",
+            ].map(name => [name, `commonjs ${name}`])),
+            output: { path: output, filename: "index.js", library: { type: "commonjs2" } },
+        }
+        await new Promise((resolve, reject) => {
+            webpack(config, (error, stats) => {
+                if (error) reject(error)
+                else if (stats.hasErrors()) reject(new Error(stats.toString({ all: false, errors: true })))
+                else resolve()
+            })
+        })
+        const client = createGReader([json({ subscriptions: [
+            { id: "feed/94", url: "https://example.test/94", categories: [{ id: "user/-/label/Arduino", label: "Arduino" }] },
+            { id: "feed/218", url: "https://example.test/218", categories: [{ label: "Arduino" }] },
+            { id: "feed/3", url: "https://example.test/3", categories: [] },
+            { id: "feed/4", url: "https://example.test/4", categories: [null] },
+        ] })], fs.readFileSync(path.join(output, "index.js"), "utf8"))
+        const [, groups] = await client.run(client.hooks.updateSources())
+        assert.equal(groups.get("feed/94"), "Arduino")
+        assert.equal(groups.get("feed/218"), "Arduino")
+        assert.equal(groups.get("feed/3"), null)
+        assert.equal(groups.has("feed/4"), false)
+    } finally {
+        fs.rmSync(output, { recursive: true, force: true })
+    }
 })
 
 test("does not enable automatic group sync for the separate Inoreader integration", async () => {

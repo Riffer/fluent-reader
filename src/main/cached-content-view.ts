@@ -9,7 +9,7 @@
  * 
  * Part of the Content View Pool system for prefetching articles.
  */
-import { WebContentsView, session, app } from "electron"
+import { WebContentsView, session, app, webContents } from "electron"
 import type { BrowserWindow } from "electron"
 import path from "path"
 import { createScopedLogger } from "./logger"
@@ -19,7 +19,8 @@ import {
     isNsfwCleanupEnabled, 
     isAutoCookieConsentEnabled,
     isRedditGalleryExpandEnabled,
-    isRedditSingleImageExpandEnabled
+    isRedditSingleImageExpandEnabled,
+    isYouTubeAutoplayEnabled
 } from "./settings"
 
 // Scoped logger for CachedContentView
@@ -53,6 +54,7 @@ export interface CachedContentViewEvents {
  * CachedContentView - A WebContentsView wrapper with article context
  */
 export class CachedContentView {
+    private static youtubeRefererConfigured = false
     // === Identification ===
     readonly id: string
     private _view: WebContentsView | null = null
@@ -78,6 +80,7 @@ export class CachedContentView {
     
     // === Activity State ===
     private _isActive: boolean = false
+    private youtubeAutoplayPending: boolean = false
     
     // === Parent Reference ===
     private parentWindow: BrowserWindow | null = null
@@ -300,6 +303,25 @@ export class CachedContentView {
         try {
             // Create sandbox session for content isolation
             const sandboxSession = session.fromPartition("sandbox")
+            if (!CachedContentView.youtubeRefererConfigured) {
+                sandboxSession.webRequest.onBeforeSendHeaders(
+                    { urls: ["https://www.youtube.com/embed/*"] },
+                    (details, callback) => {
+                        const view = details.webContentsId && webContents.fromId(details.webContentsId)
+                        const url = new URL(details.url)
+                        if (
+                            details.resourceType === "subFrame" &&
+                            view?.getURL().startsWith("data:text/html;") &&
+                            url.searchParams.get("origin") === "https://me.hyliu.fluentreader" &&
+                            !Object.keys(details.requestHeaders).some(key => key.toLowerCase() === "referer")
+                        ) {
+                            details.requestHeaders.Referer = "https://me.hyliu.fluentreader/"
+                        }
+                        callback({ requestHeaders: details.requestHeaders })
+                    }
+                )
+                CachedContentView.youtubeRefererConfigured = true
+            }
             
             // Build settings arguments for preload script (eliminates sync IPC)
             const preloadArgs = this.buildPreloadArgs()
@@ -420,6 +442,7 @@ export class CachedContentView {
         
         // Reset activity
         this._isActive = false
+        this.youtubeAutoplayPending = false
         
         // Reset visibility state (start off-screen)
         this._isOffScreen = true
@@ -638,6 +661,7 @@ export class CachedContentView {
         if (this._isActive === active) return
         
         this._isActive = active
+        this.youtubeAutoplayPending = active
         
         // Update lastUsedAt timestamp on BOTH activation and deactivation
         // This keeps recently viewed articles "fresh" for LRU recycling,
@@ -659,13 +683,36 @@ export class CachedContentView {
                     document.querySelectorAll('video, audio').forEach(el => {
                         if (!el.paused) el.pause();
                     });
+                    document.querySelectorAll('iframe[data-youtube-preview]').forEach(frame => {
+                        const button = frame.parentElement?.querySelector('.youtube-play');
+                        frame.remove();
+                        if (button) button.hidden = false;
+                    });
                 `).catch(() => {
                     // Ignore errors (e.g., page not ready)
                 })
             }
+
         }
         
         // console.log(`[CachedContentView:${this.id}] Active: ${active}, audioMuted: ${!active}`)
+    }
+
+    private startYouTubeAutoplayIfReady(): void {
+        const wc = this._view?.webContents
+        if (
+            !this.youtubeAutoplayPending || !this._isActive ||
+            this._isOffScreen || this._isAtRenderPosition ||
+            this._status !== 'ready' || !wc || wc.isDestroyed()
+        ) return
+
+        this.youtubeAutoplayPending = false
+        if (!isYouTubeAutoplayEnabled() || !wc.getURL().startsWith("data:text/html;")) return
+
+        wc.executeJavaScript(
+            "document.dispatchEvent(new Event('cvp-start-youtube-preview'))",
+            true
+        ).catch(error => log.warn(`${this.id}: Failed to start YouTube preview:`, error))
     }
     
     // ========== Visibility & Bounds ==========
@@ -767,6 +814,7 @@ export class CachedContentView {
                 }
                 // Keep native visibility on (in case it was ever turned off)
                 this._view.setVisible(true)
+                this.startYouTubeAutoplayIfReady()
             } else {
                 // Move off-screen
                 this._isOffScreen = true
@@ -1313,6 +1361,7 @@ export class CachedContentView {
                 
                 // Inject necessary scripts
                 this.injectScripts()
+                this.startYouTubeAutoplayIfReady()
             }
         })
         

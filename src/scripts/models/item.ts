@@ -1,5 +1,6 @@
 import intl from "react-intl-universal"
 import type { MyParserItem } from "../utils"
+import { getMediaRssDescription, getMediaRssThumbnail } from "../media-rss"
 import { ItemRow } from "../../bridges/db"
 import {
     domParser,
@@ -62,6 +63,8 @@ export class RSSItem {
             const content = parsed[field]
             if (content && typeof content !== "string") delete parsed[field]
         }
+        const description = getMediaRssDescription(parsed)
+        const mediaThumbnail = getMediaRssThumbnail(parsed)
         if (parsed.fullContent) {
             item.content = parsed.fullContent
             item.snippet = htmlDecode(parsed.fullContent)
@@ -69,12 +72,20 @@ export class RSSItem {
             item.content = parsed.content || ""
             item.snippet = htmlDecode(parsed.contentSnippet || "")
         }
+        if (!item.content && typeof description === "string") {
+            const text = document.createElement("div")
+            text.textContent = description
+            item.content = text.innerHTML.replace(/\r?\n/g, "<br>")
+            item.snippet = description
+        }
         if (parsed.thumb) {
             item.thumb = parsed.thumb
         } else if (parsed.image?.$?.url) {
             item.thumb = parsed.image.$.url
         } else if (parsed.image && typeof parsed.image === "string") {
             item.thumb = parsed.image
+        } else if (mediaThumbnail) {
+            item.thumb = mediaThumbnail
         } else if (parsed.mediaContent) {
             let images = parsed.mediaContent.filter(
                 c => c.$ && c.$.medium === "image" && c.$.url
