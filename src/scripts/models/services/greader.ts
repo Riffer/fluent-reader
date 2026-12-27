@@ -196,8 +196,12 @@ export const gReaderServiceHooks: ServiceHooks = {
                 if (!Array.isArray(s.categories)) continue
                 if (s.categories.length === 0) {
                     if (configs.type === SyncService.GReader) groupsMap.set(s.id, null)
-                } else if (typeof s.categories[0]?.label === "string" && s.categories[0].label.trim()) {
-                    groupsMap.set(s.id, s.categories[0].label)
+                } else {
+                    // The production minifier can miscompile optional chaining here.
+                    const category = s.categories[0]
+                    if (category && typeof category.label === "string" && category.label.trim()) {
+                        groupsMap.set(s.id, category.label)
+                    }
                 }
             }
         }

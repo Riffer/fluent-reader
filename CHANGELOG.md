@@ -6,6 +6,16 @@ Based on the original [Fluent Reader v1.1.4](https://github.com/yang991178/fluen
 
 ---
 
+## [1.4.40] - 2026-12-27
+
+### Added
+- YouTube video previews with optional autoplay.
+
+### Fixed
+- Import FreshRSS and other Google Reader API groups in production builds.
+
+---
+
 ## [1.4.34] - 2026-05-01
 
 ### Fixed - follow.it Feed Link Resolution
