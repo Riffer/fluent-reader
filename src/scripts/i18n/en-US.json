@@ -52,7 +52,8 @@
     },
     "article": {
         "loadYoutube": "Play YouTube video",
-        "autoPlayYoutube": "Play YouTube videos automatically",
+        "loadPeerTube": "Play PeerTube video",
+        "autoPlayYoutube": "Play YouTube and PeerTube videos automatically",
         "error": "Failed to load article.",
         "reload": "Reload?",
         "empty": "No articles",

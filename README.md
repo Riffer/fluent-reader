@@ -43,10 +43,13 @@ The repo of the mobile version of this app [can be found here](https://github.co
 
 Articles linking directly to YouTube videos or Shorts show a thumbnail instead
 of starting the player automatically. The thumbnail is loaded from the feed or
-YouTube; the player is loaded only when selected. The article Tools menu can
-optionally start the video when its article becomes visible; background
-prefetching never starts it. Playback stops when leaving the article. This does
-not change videos embedded in other websites.
+YouTube; the player is loaded only when selected by default.
+
+Videos from PeerTube's standard video RSS feeds also show a preview instead of
+loading the player during prefetch. The article Tools menu can optionally start
+YouTube and PeerTube videos when their article becomes visible; background
+prefetching never starts them. Playback stops when leaving the article. This
+does not change videos embedded in other websites.
 
 When a local feed has the same URL as a service subscription, the local feed
 and its articles are kept and the matching service subscription is not synced.

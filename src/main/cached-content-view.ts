@@ -80,7 +80,7 @@ export class CachedContentView {
     
     // === Activity State ===
     private _isActive: boolean = false
-    private youtubeAutoplayPending: boolean = false
+    private videoAutoplayPending: boolean = false
     
     // === Parent Reference ===
     private parentWindow: BrowserWindow | null = null
@@ -442,7 +442,7 @@ export class CachedContentView {
         
         // Reset activity
         this._isActive = false
-        this.youtubeAutoplayPending = false
+        this.videoAutoplayPending = false
         
         // Reset visibility state (start off-screen)
         this._isOffScreen = true
@@ -661,7 +661,7 @@ export class CachedContentView {
         if (this._isActive === active) return
         
         this._isActive = active
-        this.youtubeAutoplayPending = active
+        this.videoAutoplayPending = active
         
         // Update lastUsedAt timestamp on BOTH activation and deactivation
         // This keeps recently viewed articles "fresh" for LRU recycling,
@@ -683,8 +683,8 @@ export class CachedContentView {
                     document.querySelectorAll('video, audio').forEach(el => {
                         if (!el.paused) el.pause();
                     });
-                    document.querySelectorAll('iframe[data-youtube-preview]').forEach(frame => {
-                        const button = frame.parentElement?.querySelector('.youtube-play');
+                    document.querySelectorAll('iframe[data-youtube-preview], iframe[data-peer-tube-preview]').forEach(frame => {
+                        const button = frame.parentElement?.querySelector('.video-play');
                         frame.remove();
                         if (button) button.hidden = false;
                     });
@@ -698,21 +698,21 @@ export class CachedContentView {
         // console.log(`[CachedContentView:${this.id}] Active: ${active}, audioMuted: ${!active}`)
     }
 
-    private startYouTubeAutoplayIfReady(): void {
+    private startVideoAutoplayIfReady(): void {
         const wc = this._view?.webContents
         if (
-            !this.youtubeAutoplayPending || !this._isActive ||
+            !this.videoAutoplayPending || !this._isActive ||
             this._isOffScreen || this._isAtRenderPosition ||
             this._status !== 'ready' || !wc || wc.isDestroyed()
         ) return
 
-        this.youtubeAutoplayPending = false
+        this.videoAutoplayPending = false
         if (!isYouTubeAutoplayEnabled() || !wc.getURL().startsWith("data:text/html;")) return
 
         wc.executeJavaScript(
-            "document.dispatchEvent(new Event('cvp-start-youtube-preview'))",
+            "document.dispatchEvent(new Event('cvp-start-video-preview'))",
             true
-        ).catch(error => log.warn(`${this.id}: Failed to start YouTube preview:`, error))
+        ).catch(error => log.warn(`${this.id}: Failed to start video preview:`, error))
     }
     
     // ========== Visibility & Bounds ==========
@@ -814,7 +814,7 @@ export class CachedContentView {
                 }
                 // Keep native visibility on (in case it was ever turned off)
                 this._view.setVisible(true)
-                this.startYouTubeAutoplayIfReady()
+                this.startVideoAutoplayIfReady()
             } else {
                 // Move off-screen
                 this._isOffScreen = true
@@ -1361,7 +1361,7 @@ export class CachedContentView {
                 
                 // Inject necessary scripts
                 this.injectScripts()
-                this.startYouTubeAutoplayIfReady()
+                this.startVideoAutoplayIfReady()
             }
         })
         

@@ -6,6 +6,13 @@ Based on the original [Fluent Reader v1.1.4](https://github.com/yang991178/fluen
 
 ---
 
+## [1.4.41] - 2026-12-29
+
+### Added
+- PeerTube video previews with optional autoplay for the active article.
+
+---
+
 ## [1.4.40] - 2026-12-27
 
 ### Added
