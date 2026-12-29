@@ -4,6 +4,7 @@ const fs = require("node:fs")
 const Module = require("node:module")
 const test = require("node:test")
 const ts = require("typescript")
+const vm = require("node:vm")
 
 require.extensions[".ts"] = (module, filename) => {
     const source = fs.readFileSync(filename, "utf8")
@@ -50,7 +51,7 @@ function createView() {
 }
 
 function starts(scripts) {
-    return scripts.filter(script => script.includes("cvp-start-youtube-preview")).length
+    return scripts.filter(script => script.includes("cvp-start-video-preview")).length
 }
 
 test("manual playback remains the default on activation", () => {
@@ -105,4 +106,31 @@ test("does not start if navigation changes before the view is ready", () => {
     view.setVisible(false)
     wc.emit("dom-ready")
     assert.equal(starts(scripts), 0)
+})
+
+test("deactivation removes video previews and restores their play buttons", () => {
+    const { view, scripts } = createView()
+    view.setActive(true)
+    view.setActive(false)
+    const button = { hidden: true }
+    let removed = false
+    const frame = {
+        parentElement: { querySelector: selector => {
+            assert.equal(selector, ".video-play")
+            return button
+        } },
+        remove: () => { removed = true },
+    }
+    vm.runInNewContext(scripts[0], {
+        document: {
+            querySelectorAll: selector => {
+                if (selector === "video, audio") return []
+                assert.ok(selector.includes("iframe[data-youtube-preview]"))
+                assert.ok(selector.includes("iframe[data-peer-tube-preview]"))
+                return [frame]
+            },
+        },
+    })
+    assert.equal(removed, true)
+    assert.equal(button.hidden, false)
 })

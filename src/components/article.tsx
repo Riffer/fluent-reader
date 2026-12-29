@@ -22,6 +22,7 @@ import {
 import { shareSubmenu } from "./context-menu"
 import { platformCtrl, decodeFetchResponse } from "../scripts/utils"
 import { getYouTubeVideoId } from "../scripts/youtube"
+import { getPeerTubeEmbedUrl } from "../scripts/peertube"
 import { P2PShareDialog } from "./p2p-share-dialog-lan"
 import { 
     setOverlayVisible, 
@@ -576,7 +577,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
         }
         
         // Apply Google Translate URL transformation if configured
-        const targetUrl = url === this.props.item.link && getYouTubeVideoId(url)
+        const targetUrl = url === this.props.item.link && this.hasVideoPreview(this.props.item, this.props.source)
             ? this.generateArticleHtml(this.props.item, this.props.source)
             : url;
         const effectiveUrl = this.applyTranslationModeToUrl(targetUrl);
@@ -1013,7 +1014,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             translateTo: source.translateTo  // Pass translation target language
         };
         
-        if (openTarget !== SourceOpenTarget.External && getYouTubeVideoId(item.link)) {
+        if (openTarget !== SourceOpenTarget.External && this.hasVideoPreview(item, source)) {
             url = this.generateArticleHtml(item, source);
         } else if (openTarget === SourceOpenTarget.Webpage) {
             // Webpage mode: Use the article link
@@ -1057,7 +1058,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             // Use the prefetch article's source ID as feedId, not the current article's
             String(item.source),
             settings,
-            getYouTubeVideoId(item.link) ? null : articleInfo,
+            this.hasVideoPreview(item, source) ? null : articleInfo,
             menuKey
         );
     }
@@ -1118,7 +1119,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             translateTo: source.translateTo  // Pass translation target language
         };
         
-        if (openTarget !== SourceOpenTarget.External && getYouTubeVideoId(item.link)) {
+        if (openTarget !== SourceOpenTarget.External && this.hasVideoPreview(item, source)) {
             url = this.generateArticleHtml(item, source);
         } else if (openTarget === SourceOpenTarget.Webpage) {
             // Webpage mode: Use the article link
@@ -1155,7 +1156,7 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             url,
             String(item.source),
             settings,
-            getYouTubeVideoId(item.link) ? null : articleInfo,
+            this.hasVideoPreview(item, source) ? null : articleInfo,
             menuKey
         );
     }
@@ -1164,17 +1165,24 @@ class Article extends React.Component<ArticleProps, ArticleState> {
      * Generate article HTML for prefetch (RSS/Local mode)
      * Uses normalized content - extracts images and text, strips all wrapper elements
      */
+    private hasVideoPreview = (item: RSSItem, source: RSSSource): boolean =>
+        !!(getYouTubeVideoId(item.link) || getPeerTubeEmbedUrl(item.link, source.url))
+
     private generateArticleHtml = (item: RSSItem, source: RSSSource): string => {
         const articleContent = item.content || '';
         const videoId = getYouTubeVideoId(item.link);
+        const peerTubeUrl = getPeerTubeEmbedUrl(item.link, source.url);
+        const videoUrl = videoId
+            ? `https://www.youtube.com/embed/${videoId}?autoplay=1&origin=https%3A%2F%2Fme.hyliu.fluentreader`
+            : peerTubeUrl;
         const thumbnail = item.thumb || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '');
-        const videoLabel = intl.get("article.loadYoutube");
-        const videoHtml = videoId ? `
-        <div class="youtube-preview">
-            <button type="button" class="youtube-play" aria-label="${this.escapeHtml(videoLabel)}">
-                <img src="${this.escapeHtml(thumbnail)}" alt="" onerror="this.style.display='none'">
-                <span class="youtube-play-icon" aria-hidden="true">&#9654;</span>
-                <span class="youtube-play-label">${this.escapeHtml(videoLabel)}</span>
+        const videoLabel = intl.get(videoId ? "article.loadYoutube" : "article.loadPeerTube");
+        const videoHtml = videoUrl ? `
+        <div class="video-preview">
+            <button type="button" class="video-play" aria-label="${this.escapeHtml(videoLabel)}">
+                ${thumbnail ? `<img src="${this.escapeHtml(thumbnail)}" alt="" onerror="this.style.display='none'">` : ''}
+                <span class="video-play-icon ${videoId ? 'youtube-play-icon' : 'peertube-play-icon'}" aria-hidden="true">&#9654;</span>
+                <span class="video-play-label">${this.escapeHtml(videoLabel)}</span>
             </button>
         </div>` : '';
         
@@ -1266,14 +1274,16 @@ body.vertical { writing-mode: vertical-rl; padding-right: 96px; overflow: scroll
 a { color: var(--primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-.youtube-preview { position: relative; width: 100%; max-width: 800px; aspect-ratio: 16 / 9; background: #111; }
-.youtube-play { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; color: white; background: #111; cursor: pointer; }
-.youtube-play[hidden] { display: none; }
-#main .youtube-play img { width: 100%; height: 100%; object-fit: cover; }
-.youtube-play-icon { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 0.5rem 1rem; border-radius: 0.5rem; background: #c00; font-size: 2rem; }
-.youtube-play-label { position: absolute; bottom: 0; left: 0; right: 0; padding: 0.5rem; background: #000b; text-align: center; }
-.youtube-play:focus-visible { outline: 3px solid #4ba0e1; outline-offset: 3px; }
-.youtube-preview iframe { width: 100%; height: 100%; border: 0; }
+.video-preview { position: relative; width: 100%; max-width: 800px; aspect-ratio: 16 / 9; background: #111; }
+.video-play { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; color: white; background: #111; cursor: pointer; }
+.video-play[hidden] { display: none; }
+#main .video-play img { width: 100%; height: 100%; object-fit: cover; }
+.video-play-icon { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 2rem; }
+.youtube-play-icon { padding: 0.5rem 1rem; border-radius: 0.5rem; background: #c00; }
+.peertube-play-icon { display: flex; align-items: center; justify-content: center; width: 90px; height: 90px; border-radius: 50%; background: #000c; }
+.video-play-label { position: absolute; bottom: 0; left: 0; right: 0; padding: 0.5rem; background: #000b; text-align: center; }
+.video-play:focus-visible { outline: 3px solid #4ba0e1; outline-offset: 3px; }
+.video-preview iframe { width: 100%; height: 100%; border: 0; }
 
 /* Dark mode */
 @media (prefers-color-scheme: dark) {
@@ -1301,21 +1311,21 @@ a:hover { text-decoration: underline; }
     </div>
     <script>
 (function() {
-    const videoButton = document.querySelector('.youtube-play');
+    const videoButton = document.querySelector('.video-play');
     if (videoButton) {
         const playVideo = () => {
             if (videoButton.hidden) return;
             const frame = document.createElement('iframe');
-            frame.src = 'https://www.youtube.com/embed/${videoId}?autoplay=1&origin=https%3A%2F%2Fme.hyliu.fluentreader';
+            frame.src = ${JSON.stringify(videoUrl)};
             frame.title = videoButton.getAttribute('aria-label');
             frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
             frame.allowFullscreen = true;
-            frame.dataset.youtubePreview = 'true';
+            frame.dataset.${videoId ? 'youtubePreview' : 'peerTubePreview'} = 'true';
             videoButton.hidden = true;
             videoButton.parentElement.appendChild(frame);
         };
         videoButton.addEventListener('click', playVideo);
-        document.addEventListener('cvp-start-youtube-preview', playVideo);
+        document.addEventListener('cvp-start-video-preview', playVideo);
     }
     // Fix relative URLs
     const baseUrl = "${this.escapeHtml(item.link)}";
@@ -3346,7 +3356,7 @@ a:hover { text-decoration: underline; }
     loadFull = async () => {
         if (!this._isMounted) return
 
-        if (getYouTubeVideoId(this.props.item.link)) {
+        if (this.hasVideoPreview(this.props.item, this.props.source)) {
             this.setState({
                 fullContent: this.props.item.content || " ",
                 loaded: false,
@@ -3814,7 +3824,7 @@ a:hover { text-decoration: underline; }
 
     articleView = () => {
         // For Local Mode (RSS content), use the simplified normalized HTML
-        if (!this.isFullContentMode || getYouTubeVideoId(this.props.item.link)) {
+        if (!this.isFullContentMode || this.hasVideoPreview(this.props.item, this.props.source)) {
             return this.generateArticleHtml(this.props.item, this.props.source);
         }
         
