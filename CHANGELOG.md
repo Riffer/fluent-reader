@@ -6,6 +6,13 @@ Based on the original [Fluent Reader v1.1.4](https://github.com/yang991178/fluen
 
 ---
 
+## [1.4.43] - 2026-12-30
+
+### Changed
+- Reduce Windows package size by omitting unused SQLite sources and native binaries and limiting Electron languages to supported app languages.
+
+---
+
 ## [1.4.42] - 2026-12-30
 
 ### Changed

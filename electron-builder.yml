@@ -61,6 +61,31 @@ win:
     target:
         - nsis
         - zip
+    files:
+        # Ein positives Muster verhindert, dass Electron Builder das gesamte Projekt einbezieht.
+        - "package.json"
+        - "!node_modules/better-sqlite3/deps{,/**/*}"
+        - "!node_modules/better-sqlite3/src{,/**/*}"
+        - "!node_modules/better-sqlite3/prebuilds/!(win32-${arch}.node)"
+    electronLanguages:
+        - zh_CN
+        - zh_TW
+        - en
+        - fr
+        - es
+        - de
+        - tr
+        - ja
+        - sv
+        - uk
+        - it
+        - nl
+        - ko
+        - ru
+        - pt_BR
+        - pt_PT
+        - cs
+        - fi
 appx:
     applicationId: FluentReader
     identityName: 25286HaoyuanLiu.FluentReader
