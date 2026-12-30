@@ -108,6 +108,7 @@ test("clearing an active article invalidates its cache so it can be reopened", a
         "./article-html-generator": {},
         "./translation-service": {},
         "./logger": { createScopedLogger: () => logger },
+        "./cookie-persist": { getCookieRestoreRevision: () => 0 },
         https: require("https"),
         http: require("http"),
         fs,

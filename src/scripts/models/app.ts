@@ -98,6 +98,7 @@ export class AppState {
         changed: false,
         sids: new Array<number>(),
         saving: false,
+        autoOpenedOnStartup: false,
     }
     logMenu = {
         display: false,
@@ -221,6 +222,7 @@ interface ToggleSettingsAction {
 }
 interface SaveSettingsAction {
     type: typeof SAVE_SETTINGS
+    startupSync?: boolean
 }
 interface FreeMemoryAction {
     type: typeof FREE_MEMORY
@@ -308,7 +310,7 @@ export function hideMenu(): AppThunk {
 }
 
 export const toggleLogMenu = () => ({ type: TOGGLE_LOGS })
-export const saveSettings = () => ({ type: SAVE_SETTINGS })
+export const saveSettings = (startupSync = false) => ({ type: SAVE_SETTINGS, startupSync })
 
 export const toggleSettings = (open = true, sids = new Array<number>()) => ({
     type: TOGGLE_SETTINGS,
@@ -316,8 +318,9 @@ export const toggleSettings = (open = true, sids = new Array<number>()) => ({
     sids: sids,
 })
 
-export function exitSettings(): AppThunk<Promise<void>> {
+export function exitSettings(onlyStartupSync = false): AppThunk<Promise<void>> {
     return async (dispatch, getState) => {
+        if (onlyStartupSync && !getState().app.settings.autoOpenedOnStartup) return
         if (!getState().app.settings.saving) {
             if (getState().app.settings.changed) {
                 dispatch(saveSettings())
@@ -326,6 +329,7 @@ export function exitSettings(): AppThunk<Promise<void>> {
                 // This resets zoom levels, cookies, and translation settings
                 window.contentViewPool?.onListChanged()
                 await dispatch(initFeeds(true))
+                if (onlyStartupSync && !getState().app.settings.autoOpenedOnStartup) return
                 dispatch(toggleSettings(false))
                 freeMemory()
             } else {
@@ -446,7 +450,7 @@ export function initApp(): AppThunk {
         await dispatch(initSources())
         await dispatch(initFeeds())
         dispatch(selectAllArticles())
-        await dispatch(fetchItems())
+        await dispatch(fetchItems(false, null, true))
         dispatch(updateFavicon())
     }
 }
@@ -714,6 +718,8 @@ export function appReducer(
                     display: true,
                     changed: true,
                     saving: !state.settings.saving,
+                    autoOpenedOnStartup: state.settings.autoOpenedOnStartup ||
+                        (action.startupSync && !state.settings.display),
                 },
             }
         case TOGGLE_SETTINGS:
@@ -724,6 +730,7 @@ export function appReducer(
                     changed: false,
                     sids: action.sids,
                     saving: false,
+                    autoOpenedOnStartup: false,
                 },
             }
         case TOGGLE_LOGS:

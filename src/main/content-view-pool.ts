@@ -21,6 +21,7 @@ import { extractFromHtml } from "@extractus/article-extractor"
 import { generateArticleHtml, generateFullContentHtml, textDirToString, TextDirection } from "./article-html-generator"
 import { translateText, translateHtml } from "./translation-service"
 import { createScopedLogger } from "./logger"
+import { getCookieRestoreRevision, restoreCookiesForUrl } from "./cookie-persist"
 import https from "https"
 import http from "http"
 import fs from "fs"
@@ -145,6 +146,8 @@ export class ContentViewPool {
     
     // === Prefetch Timer ===
     private prefetchTimer: NodeJS.Timeout | null = null
+    private prefetchGeneration = 0
+    private navigationGeneration = 0
     private pendingPrefetch: PrefetchRequest[] = []
     private protectedArticleIds: Set<string> = new Set()  // Articles that should not be recycled (prefetch targets)
     private pendingPrefetchArticleIds: Set<string> = new Set()  // ArticleIds being prefetched right now
@@ -872,6 +875,7 @@ export class ContentViewPool {
         sourceId: number | null = null,
         menuKey: string | null = null
     ): Promise<boolean> {
+        const navigationGeneration = ++this.navigationGeneration
         // Clear the nuke flag - this navigation establishes the new list context
         if (this.awaitingFirstNavigationAfterNuke) {
             // console.log(`[ContentViewPool] First navigation after nuke - prefetches unblocked`)
@@ -921,6 +925,17 @@ export class ContentViewPool {
         this.currentArticleIndex = articleIndex
         this.articleListLength = listLength
         this.currentArticleId = articleId  // ArticleID-based tracking for prefetch
+
+        try {
+            if (settings.cookieUrl) await restoreCookiesForUrl(settings.cookieUrl)
+        } catch (err) {
+            if (navigationGeneration === this.navigationGeneration) {
+                log.error("Cookie restoration failed:", err)
+                this.sendToRenderer('cvp-error', articleId, String(err))
+            }
+            return false
+        }
+        if (navigationGeneration !== this.navigationGeneration || this.awaitingFirstNavigationAfterNuke) return false
         
         // Log navigation info
         log.verbose(`Navigate to: ${articleId.substring(0, 8)} (index ${articleIndex}/${listLength}, direction: ${this.readingDirection})`)
@@ -931,7 +946,11 @@ export class ContentViewPool {
         // Check if article is already cached
         // Use hasLoadedOnce instead of isReady to handle pages that temporarily "load"
         // due to ads/videos refreshing - the content is still usable
-        const cachedView = this.getViewByArticleId(articleId)
+        let cachedView = this.getViewByArticleId(articleId)
+        if (cachedView && cachedView.cookieRestoreRevision !== getCookieRestoreRevision()) {
+            cachedView.recycle()
+            cachedView = null
+        }
         if (cachedView && cachedView.hasLoadedOnce) {
             // Instant swap!
             log.verbose(`Cache HIT - instant swap to ${cachedView.id}`)
@@ -1009,6 +1028,7 @@ export class ContentViewPool {
         // Load the article
         try {
             const webContentsId = view.webContentsId
+            view.cookieRestoreRevision = getCookieRestoreRevision()
             await view.load(url, articleId, feedId, settings, isMobileUserAgentEnabled(), articleIndex)
             
             // IMPORTANT: Check if this view is still the active one!
@@ -1067,15 +1087,31 @@ export class ContentViewPool {
         }
     }
     
+    private async preparePrefetchCookies(articleId: string, settings: NavigationSettings, articleIndex?: number): Promise<boolean> {
+        const generation = this.prefetchGeneration
+        try {
+            if (settings.cookieUrl) await restoreCookiesForUrl(settings.cookieUrl)
+        } catch (err) {
+            if (generation === this.prefetchGeneration) {
+                log.error(`Cookie restoration failed for prefetch ${articleId}:`, err)
+                this.pendingPrefetchArticleIds.delete(articleId)
+                this.onPrefetchComplete(articleId, articleIndex)
+            }
+            return false
+        }
+        return generation === this.prefetchGeneration
+    }
+
     /**
      * Prefetch an article in the background
      */
-    prefetch(articleId: string, url: string, feedId: string | null, settings: NavigationSettings, articleIndex: number = -1): void {
+    async prefetch(articleId: string, url: string, feedId: string | null, settings: NavigationSettings, articleIndex: number = -1): Promise<void> {
         if (!this.config.enabled) {
             // CRITICAL: Remove from pending set to prevent blocking future prefetches!
             this.pendingPrefetchArticleIds.delete(articleId)
             return
         }
+        if (!await this.preparePrefetchCookies(articleId, settings, articleIndex)) return
         
         // Add this articleId to protected set - it's a prefetch target
         // This prevents another concurrent prefetch from recycling a view
@@ -1084,6 +1120,9 @@ export class ContentViewPool {
         
         // Check if article is already in a view
         const existingView = this.getViewByArticleId(articleId)
+        if (existingView && !existingView.isActive && existingView.cookieRestoreRevision !== getCookieRestoreRevision()) {
+            existingView.recycle()
+        }
         let viewToUse: CachedContentView | null = null
         
         if (existingView) {
@@ -1178,6 +1217,7 @@ export class ContentViewPool {
         }
         
         // Load in background
+        freeView.cookieRestoreRevision = getCookieRestoreRevision()
         freeView.load(url, articleId, feedId, settings, isMobileUserAgentEnabled(), articleIndex)
             .then(() => {
                 // Remove from pending set after successful load
@@ -1218,11 +1258,12 @@ export class ContentViewPool {
             this.onPrefetchComplete(articleId, articleIndex)
             return
         }
+        if (!await this.preparePrefetchCookies(articleId, settings, articleIndex)) return
         
         // Check if article is already in a view WITH FullContent mode
         // If it's cached but NOT in FullContent mode, we need to reload with extracted content
         const existingView = this.getViewByArticleId(articleId)
-        if (existingView && existingView.isFullContentMode && (existingView.status === 'ready' || existingView.status === 'loading')) {
+        if (existingView && existingView.isFullContentMode && existingView.cookieRestoreRevision === getCookieRestoreRevision() && (existingView.status === 'ready' || existingView.status === 'loading')) {
             // console.log(`[ContentViewPool] FullContent prefetch skip - already ${existingView.status}: ${articleId}`)
             // CRITICAL: Remove from pending set to prevent blocking future prefetches!
             this.pendingPrefetchArticleIds.delete(articleId)
@@ -1231,7 +1272,7 @@ export class ContentViewPool {
         }
         
         // If view exists but is NOT FullContent mode, recycle it first
-        if (existingView && !existingView.isFullContentMode) {
+        if (existingView && !existingView.isActive) {
             log.debug(`FullContent: recycling non-FullContent view for ${articleId.substring(0, 8)}`)
             existingView.recycle()
         }
@@ -1267,9 +1308,10 @@ export class ContentViewPool {
         }
         
         try {
+            freeView.cookieRestoreRevision = getCookieRestoreRevision()
             // Step 1: Fetch the webpage
             log.debug(`FullContent: fetching ${articleInfo.itemLink}`)
-            const html = await this.fetchWebpage(articleInfo.itemLink)
+            const html = await this.fetchWebpage(articleInfo.itemLink, !!settings.cookieUrl)
             
             // Step 2: Extract article content
             log.debug(`FullContent: extracting content`)
@@ -1339,9 +1381,11 @@ export class ContentViewPool {
     /**
      * Fetch webpage content using Electron's net module
      */
-    private async fetchWebpage(url: string): Promise<string> {
+    private async fetchWebpage(url: string, useCookies: boolean): Promise<string> {
         return new Promise((resolve, reject) => {
-            const request = net.request(url)
+            const request = net.request(useCookies
+                ? { url, partition: "sandbox", useSessionCookies: true }
+                : url)
             let data = ''
             
             request.on('response', (response) => {
@@ -1377,17 +1421,21 @@ export class ContentViewPool {
      * Prefetch an article by ArticleID (simplified version without index tracking)
      * Used by the new ArticleID-based prefetch flow
      */
-    private prefetchById(articleId: string, url: string, feedId: string | null, settings: NavigationSettings): void {
+    private async prefetchById(articleId: string, url: string, feedId: string | null, settings: NavigationSettings): Promise<void> {
         if (!this.config.enabled) {
             this.pendingPrefetchArticleIds.delete(articleId)
             return
         }
+        if (!await this.preparePrefetchCookies(articleId, settings)) return
         
         // Add this articleId to protected set
         this.protectedArticleIds.add(articleId)
         
         // Check if article is already in a view
         const existingView = this.getViewByArticleId(articleId)
+        if (existingView && !existingView.isActive && existingView.cookieRestoreRevision !== getCookieRestoreRevision()) {
+            existingView.recycle()
+        }
         let viewToUse: CachedContentView | null = null
         
         if (existingView) {
@@ -1458,6 +1506,7 @@ export class ContentViewPool {
         }
         
         // Load in background (no articleIndex)
+        freeView.cookieRestoreRevision = getCookieRestoreRevision()
         freeView.load(url, articleId, feedId, settings, isMobileUserAgentEnabled(), -1)
             .then(() => {
                 this.pendingPrefetchArticleIds.delete(articleId)
@@ -1487,17 +1536,18 @@ export class ContentViewPool {
             this.onPrefetchComplete(articleId)
             return
         }
+        if (!await this.preparePrefetchCookies(articleId, settings)) return
         
         // Check if already cached
         const existingView = this.getViewByArticleId(articleId)
-        if (existingView && existingView.isFullContentMode && (existingView.status === 'ready' || existingView.status === 'loading')) {
+        if (existingView && existingView.isFullContentMode && existingView.cookieRestoreRevision === getCookieRestoreRevision() && (existingView.status === 'ready' || existingView.status === 'loading')) {
             this.pendingPrefetchArticleIds.delete(articleId)
             this.onPrefetchComplete(articleId)
             return
         }
         
         // If view exists but is NOT FullContent mode, recycle it
-        if (existingView && !existingView.isFullContentMode) {
+        if (existingView && !existingView.isActive) {
             log.debug(`FullContentById: recycling non-FullContent view for ${articleId.substring(0, 8)}`)
             existingView.recycle()
         }
@@ -1532,9 +1582,10 @@ export class ContentViewPool {
         }
         
         try {
+            freeView.cookieRestoreRevision = getCookieRestoreRevision()
             // Same extraction logic as prefetchFullContent
             log.debug(`FullContentById: fetching ${articleInfo.itemLink}`)
-            const html = await this.fetchWebpage(articleInfo.itemLink)
+            const html = await this.fetchWebpage(articleInfo.itemLink, !!settings.cookieUrl)
             
             log.debug(`FullContentById: extracting content`)
             const extracted = await extractFromHtml(html, articleInfo.itemLink)
@@ -1731,6 +1782,7 @@ export class ContentViewPool {
      * Cancel pending prefetch
      */
     private cancelPrefetch(): void {
+        this.prefetchGeneration++
         if (this.prefetchTimer) {
             clearTimeout(this.prefetchTimer)
             this.prefetchTimer = null
@@ -4147,6 +4199,7 @@ export class ContentViewPool {
     nukePool(): void {
         // INCREMENT GENERATION FIRST - this invalidates all pending prefetch requests
         this.poolGeneration++
+        this.navigationGeneration++
         this.awaitingFirstNavigationAfterNuke = true  // Block prefetches until navigation
         // console.log(`[ContentViewPool] ========== NUKING POOL (Generation ${this.poolGeneration}) ==========`)
         // console.log(`[ContentViewPool] Views to destroy: ${this.views.length}`)

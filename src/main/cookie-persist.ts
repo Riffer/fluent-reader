@@ -87,7 +87,7 @@ export async function loadCookiesForHost(
         return data.cookies
     } catch (e) {
         console.error("[CookiePersist] Error loading cookies for host:", host, e)
-        return []
+        throw e
     }
 }
 
@@ -223,45 +223,94 @@ export async function setCookiesToSession(
     cookies: Electron.Cookie[]
 ): Promise<number> {
     let successCount = 0
+    let failedCount = 0
     
     for (const cookie of cookies) {
+        if (cookie.expirationDate && cookie.expirationDate <= Date.now() / 1000) {
+            continue
+        }
         try {
-            // Always use HTTPS and secure: true when restoring cookies
-            // This avoids "overwrite secure cookie" errors and is more secure anyway
-            // Modern sites typically use HTTPS, and secure cookies work for both
             const domain = cookie.domain.startsWith(".") 
                 ? cookie.domain.substring(1) 
                 : cookie.domain
-            const url = `https://${domain}${cookie.path || "/"}`
+            const url = `${cookie.secure ? "https" : "http"}://${domain}${cookie.path || "/"}`
             
-            // Cookie setzen - always as secure to avoid conflicts
             await ses.cookies.set({
                 url,
                 name: cookie.name,
                 value: cookie.value,
-                domain: cookie.domain,
+                ...(cookie.hostOnly ? {} : { domain: cookie.domain }),
                 path: cookie.path,
-                secure: true,  // Always secure - works for HTTPS sites, avoids conflicts
+                secure: cookie.secure,
                 httpOnly: cookie.httpOnly,
                 expirationDate: cookie.expirationDate,
                 sameSite: cookie.sameSite,
             })
             successCount++
-        } catch (e: any) {
-            // Only log if it's not a secure-overwrite issue (those are harmless)
-            const errorStr = String(e)
-            const errorMsg = e?.message || ''
-            const isSecureOverwrite = errorStr.includes('EXCLUDE_OVERWRITE_SECURE') || 
-                                      errorMsg.includes('EXCLUDE_OVERWRITE_SECURE') ||
-                                      errorStr.includes('overwritten a Secure cookie') ||
-                                      errorMsg.includes('overwritten a Secure cookie')
-            if (!isSecureOverwrite) {
-                console.error(`[CookiePersist] Failed to set cookie: ${cookie.name}`, e)
-            }
+        } catch (e) {
+            failedCount++
+            console.error(`[CookiePersist] Failed to set cookie: ${cookie.name}`, e)
         }
+    }
+    if (failedCount) {
+        throw new Error(`Failed to restore ${failedCount} cookie(s) for ${host}`)
     }
     
     return successCount
+}
+
+const restoredHosts = new Map<string, Promise<number>>()
+const knownCookies = new Set<string>()
+let restoreQueue: Promise<void> = Promise.resolve()
+let cookieRevision = 0
+let trackingSession: Electron.Session | null = null
+
+function cookieKey(cookie: Electron.Cookie): string {
+    return JSON.stringify([cookie.domain.replace(/^\./, "").toLowerCase(), cookie.path, cookie.name])
+}
+
+export function getCookieRestoreRevision(): number {
+    return cookieRevision
+}
+
+export function restoreCookiesForUrl(url: string): Promise<number> {
+    const host = extractHost(url)
+    if (!host) {
+        return Promise.reject(new Error("Cannot restore cookies for an invalid URL"))
+    }
+    const existing = restoredHosts.get(host)
+    if (existing) return existing
+
+    const ses = session.fromPartition("sandbox")
+    if (!trackingSession) {
+        trackingSession = ses
+        ses.cookies.on("changed", (_event, cookie) => {
+            knownCookies.add(cookieKey(cookie))
+        })
+    }
+
+    const restore = restoreQueue.then(async () => {
+        const cookies = await loadCookiesForHost(host)
+        const current = await ses.cookies.get({})
+        current.forEach(cookie => knownCookies.add(cookieKey(cookie)))
+        let restored = 0
+        for (const cookie of cookies) {
+            const key = cookieKey(cookie)
+            if (knownCookies.has(key)) continue
+            const count = await setCookiesToSession(ses, host, [cookie])
+            knownCookies.add(key)
+            restored += count
+            if (count) cookieRevision++
+        }
+        return restored
+    })
+    restoredHosts.set(host, restore)
+    // Keep later hosts independent of a failed restore; callers still receive the error.
+    restoreQueue = restore.then(() => undefined, () => undefined)
+    restore.catch(() => {
+        if (restoredHosts.get(host) === restore) restoredHosts.delete(host)
+    })
+    return restore
 }
 
 /**

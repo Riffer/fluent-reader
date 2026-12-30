@@ -60,8 +60,8 @@ const Highlights: React.FunctionComponent<HighlightsProps> = props => {
 
     return (
         <>
-            {spans.map(([text, flag]) =>
-                flag ? <span className="h">{text}</span> : text
+            {spans.map(([text, flag], index) =>
+                flag ? <span key={index} className="h">{text}</span> : text
             )}
         </>
     )
