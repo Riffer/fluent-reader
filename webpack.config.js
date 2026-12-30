@@ -37,6 +37,7 @@ module.exports = [
         // Exclude native modules from bundling - they need to be loaded at runtime
         externals: {
             "better-sqlite3": "commonjs better-sqlite3",
+            "canvas": "commonjs canvas",
         },
     },
     {

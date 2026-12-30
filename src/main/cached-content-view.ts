@@ -34,6 +34,7 @@ export interface NavigationSettings {
     visualZoom: boolean      // Whether Visual Zoom (Device Emulation) is enabled
     mobileMode: boolean      // Whether Mobile Mode is enabled
     showZoomOverlay: boolean // Whether to show zoom overlay
+    cookieUrl?: string       // Original article URL when cookie persistence is enabled
 }
 
 /**
@@ -72,6 +73,7 @@ export class CachedContentView {
     private _loadStartTime: number = 0
     private _lastUsedAt: number = 0  // Timestamp when view was last activated (for LRU recycling)
     private _hasLoadedOnce: boolean = false  // True if dom-ready was ever received (survives status changes)
+    cookieRestoreRevision: number = 0
     
     // === Settings at Load Time ===
     private _loadedWithZoom: number = 1.0

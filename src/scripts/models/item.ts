@@ -338,7 +338,8 @@ export async function insertItems(items: RSSItem[]): Promise<RSSItem[]> {
 
 export function fetchItems(
     background = false,
-    sids: number[] = null
+    sids: number[] = null,
+    startupSync = false
 ): AppThunk<Promise<void>> {
     return async (dispatch, getState) => {
         let promises = new Array<Promise<RSSItem[]>>()
@@ -350,7 +351,7 @@ export function fetchItems(
                     sid => initState.sources[sid].serviceRef !== undefined
                 ).length > 0
             )
-                await dispatch(syncWithService(background))
+                await dispatch(syncWithService(background, startupSync))
             let timenow = new Date().getTime()
             const sourcesState = getState().sources
             

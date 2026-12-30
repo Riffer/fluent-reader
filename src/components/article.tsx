@@ -582,7 +582,10 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             : url;
         const effectiveUrl = this.applyTranslationModeToUrl(targetUrl);
         
-        const settings = this.getNavigationSettings();
+        const settings = {
+            ...this.getNavigationSettings(),
+            cookieUrl: this.props.source.persistCookies ? this.props.item.link : undefined
+        };
         const { articleIndex = -1, listLength = 0, feedId = null, menuKey = null } = this.props;
         const artId = articleId || String(this.props.item?._id) || 'unknown';
         const sourceId = this.props.source?.sid ?? null;  // Current feed group/view ID
@@ -1047,7 +1050,8 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             zoomFactor: targetZoomFactor,
             visualZoom: this.state.visualZoomEnabled,
             mobileMode: this.localMobileMode,
-            showZoomOverlay: this.state.showZoomOverlay
+            showZoomOverlay: this.state.showZoomOverlay,
+            cookieUrl: source.persistCookies ? item.link : undefined
         };
         
         console.log(`[ContentViewPool] Providing prefetch info for index ${articleIndex}: item=${itemId}, openTarget=${SourceOpenTarget[openTarget]}, isSameFeed=${isSameFeed}, targetZoom=${targetZoom}, url=${url?.substring(0, 50) || 'null (FullContent)'}...`);
@@ -1147,7 +1151,8 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             zoomFactor: targetZoomFactor,
             visualZoom: this.state.visualZoomEnabled,
             mobileMode: this.localMobileMode,
-            showZoomOverlay: this.state.showZoomOverlay
+            showZoomOverlay: this.state.showZoomOverlay,
+            cookieUrl: source.persistCookies ? item.link : undefined
         };
         
         console.log(`[ContentViewPool] Providing prefetch-by-id info for ${articleId}: openTarget=${SourceOpenTarget[openTarget]}, isSameFeed=${isSameFeed}, targetZoom=${targetZoom}, url=${url?.substring(0, 50) || 'null (FullContent)'}...`);
@@ -1695,7 +1700,7 @@ a:hover { text-decoration: underline; }
         
         if (newValue) {
             // If enabled, immediately save current cookies
-            this.savePersistedCookies();
+            this.savePersistedCookies(true);
         }
     }
 
@@ -1770,28 +1775,11 @@ a:hover { text-decoration: underline; }
     // ===== Cookie Persistence =====
     
     /**
-     * Loads saved cookies for the current article (if persistCookies is enabled)
-     */
-    private loadPersistedCookies = async () => {
-        if (!this.props.source.persistCookies) {
-            return
-        }
-        
-        const url = this.props.item.link
-        
-        try {
-            await window.utils.loadPersistedCookies(url)
-        } catch (e) {
-            console.error("[CookiePersist] Error loading cookies:", e)
-        }
-    }
-    
-    /**
      * Saves current cookies for the article (if persistCookies is enabled)
      */
-    private savePersistedCookies = async () => {
+    private savePersistedCookies = async (force = false) => {
         // console.log(`[CookiePersist] savePersistedCookies called, persistCookies=${this.props.source.persistCookies}, url=${this.props.item?.link}`)
-        if (!this.props.source.persistCookies) {
+        if (!force && !this.props.source.persistCookies) {
             // console.log(`[CookiePersist] Skipping - persistCookies not enabled for this source`)
             return
         }
@@ -2477,11 +2465,6 @@ a:hover { text-decoration: underline; }
         
         // Note: ContentView restoration is handled by explicit click on blur placeholder
         
-        // Load persisted cookies on first mount
-        if (this.props.source.persistCookies) {
-            this.loadPersistedCookies()
-        }
-        
         // Load full content if needed
         if (this.isFullContentMode && !this.state.fullContent) {
             this.loadFull()
@@ -2597,11 +2580,6 @@ a:hover { text-decoration: underline; }
             try {
                 window.contentViewPool?.closeDevTools()
             } catch {}
-            
-            // Load cookies for new article (if persistCookies is enabled)
-            if (this.props.source.persistCookies) {
-                this.loadPersistedCookies()
-            }
             
             const newContentMode = this.props.source.openTarget
             this.setState({

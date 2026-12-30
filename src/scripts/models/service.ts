@@ -3,7 +3,7 @@ import { SourceRow } from "../../bridges/db"
 import { SyncService, ServiceConfigs } from "../../schema-types"
 import { AppThunk, ActionStatus } from "../utils"
 import { RSSItem, insertItems, fetchItemsSuccess } from "./item"
-import { saveSettings, pushNotification } from "./app"
+import { exitSettings, saveSettings, pushNotification } from "./app"
 import {
     deleteSource,
     updateUnreadCounts,
@@ -74,7 +74,7 @@ export function getServiceHooks(): AppThunk<ServiceHooks> {
     }
 }
 
-export function syncWithService(background = false): AppThunk<Promise<void>> {
+export function syncWithService(background = false, startupSync = false): AppThunk<Promise<void>> {
     return async (dispatch, getState) => {
         const hooks = dispatch(getServiceHooks())
         if (hooks.updateSources && hooks.fetchItems && hooks.syncItems) {
@@ -84,7 +84,7 @@ export function syncWithService(background = false): AppThunk<Promise<void>> {
                     status: ActionStatus.Request,
                 })
                 if (hooks.reauthenticate) await dispatch(reauthenticate(hooks))
-                await dispatch(updateSources(hooks.updateSources))
+                await dispatch(updateSources(hooks.updateSources, startupSync))
                 await dispatch(syncItems(hooks.syncItems))
                 await dispatch(fetchItems(hooks.fetchItems, background))
                 dispatch({
@@ -100,6 +100,9 @@ export function syncWithService(background = false): AppThunk<Promise<void>> {
                 })
             } finally {
                 if (getState().app.settings.saving) dispatch(saveSettings())
+                if (startupSync && getState().app.settings.autoOpenedOnStartup) {
+                    await dispatch(exitSettings(true))
+                }
             }
         }
     }
@@ -219,7 +222,8 @@ export function updateServiceSourceGroup(
 let latestGReaderSourcesRequest = 0
 
 function updateSources(
-    hook: ServiceHooks["updateSources"]
+    hook: ServiceHooks["updateSources"],
+    startupSync: boolean
 ): AppThunk<Promise<void>> {
     return async (dispatch, getState) => {
         const initialState = getState()
@@ -249,7 +253,7 @@ function updateSources(
             }
         }
         const forceSettings = () => {
-            if (!getState().app.settings.saving) dispatch(saveSettings())
+            if (!getState().app.settings.saving) dispatch(saveSettings(startupSync))
         }
         const sourcesByUrl = new Map<string, RSSSource>()
         for (const source of sources) {

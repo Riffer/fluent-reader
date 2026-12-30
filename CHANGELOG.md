@@ -6,6 +6,19 @@ Based on the original [Fluent Reader v1.1.4](https://github.com/yang991178/fluen
 
 ---
 
+## [1.4.42] - 2026-12-30
+
+### Changed
+- Update Webpack to 5.114.5.
+
+### Fixed
+- Restore saved login cookies before article navigation and ContentViewPool prefetching, and reload views cached before restoration.
+- Automatically close settings opened by the initial service synchronization, while preserving manually opened settings.
+- Avoid React key warnings when rendering search highlights in article cards.
+- Avoid the build warning for linkedom's optional canvas dependency while retaining its fallback.
+
+---
+
 ## [1.4.41] - 2026-12-29
 
 ### Added

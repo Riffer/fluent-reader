@@ -1,6 +1,6 @@
 {
   "name": "fluent-reader",
-  "version": "1.4.41",
+  "version": "1.4.42",
   "description": "Modern desktop RSS reader (fork with updated components and extensions)",
   "main": "./dist/electron.js",
   "files": [
@@ -61,7 +61,7 @@
     "rss-parser": "^3.13.0",
     "ts-loader": "^9.5.4",
     "typescript": "^5.9.3",
-    "webpack": "^5.103.0",
+    "webpack": "^5.114.5",
     "webpack-cli": "^6.0.1"
   },
   "dependencies": {

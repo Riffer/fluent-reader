@@ -21,6 +21,7 @@ export interface NavigationSettings {
     visualZoom: boolean      // Whether Visual Zoom (Device Emulation) is enabled
     mobileMode: boolean      // Whether Mobile Mode is enabled
     showZoomOverlay: boolean // Whether to show zoom overlay
+    cookieUrl?: string       // Original article URL when cookie persistence is enabled
 }
 
 /**

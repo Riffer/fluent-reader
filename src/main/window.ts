@@ -6,11 +6,9 @@ import { setUtilsListeners } from "./utils"
 import { setupArticleExtractorHandlers } from "./article-extractor"
 import { setupDatabaseIPC, initDatabase, closeDatabase } from "./db-sqlite"
 import {
-    loadCookiesForHost,
     saveCookiesForHost,
     deleteCookiesForHost,
-    getCookiesFromSession,
-    setCookiesToSession,
+    restoreCookiesForUrl,
     extractHost,
     listSavedHosts
 } from "./cookie-persist"
@@ -209,14 +207,7 @@ export class WindowManager {
                 return { success: false, count: 0 }
             }
 
-            const cookies = await loadCookiesForHost(host)
-            if (cookies.length === 0) {
-                return { success: true, count: 0 }
-            }
-
-            // ContentView verwendet partition="sandbox" (ohne persist: prefix!)
-            const sandboxSession = session.fromPartition("sandbox")
-            const count = await setCookiesToSession(sandboxSession, host, cookies)
+            const count = await restoreCookiesForUrl(url)
             return { success: true, count }
         })
 
