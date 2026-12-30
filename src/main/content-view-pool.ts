@@ -15,7 +15,7 @@
  */
 import { ipcMain, BrowserWindow, Menu, clipboard, ClipboardItem, shell, nativeImage, net, app } from "electron"
 import type { MenuItemConstructorOptions, Input } from "electron"
-import { CachedContentView, NavigationSettings, CachedViewStatus } from "./cached-content-view"
+import { CachedContentView, NavigationSettings, CachedViewStatus, FullContentArticleInfo } from "./cached-content-view"
 import { isMobileUserAgentEnabled, isVisualZoomEnabled } from "./settings"
 import { extractFromHtml } from "@extractus/article-extractor"
 import { generateArticleHtml, generateFullContentHtml, textDirToString, TextDirection } from "./article-html-generator"
@@ -947,6 +947,17 @@ export class ContentViewPool {
         // Use hasLoadedOnce instead of isReady to handle pages that temporarily "load"
         // due to ads/videos refreshing - the content is still usable
         let cachedView = this.getViewByArticleId(articleId)
+        const wantsFullContent = !!settings.fullContentInfo
+        if (cachedView && wantsFullContent !== cachedView.isFullContentMode) {
+            log.debug(`Navigation cache mode mismatch - recycling ${cachedView.id} (fullContent=${wantsFullContent})`)
+            cachedView.recycle()
+            cachedView = null
+        }
+        if (cachedView && cachedView.loadedWithMobileMode !== settings.mobileMode) {
+            log.debug(`Navigation cache mobile mode mismatch - recycling ${cachedView.id} (mobile=${settings.mobileMode})`)
+            cachedView.recycle()
+            cachedView = null
+        }
         if (cachedView && cachedView.cookieRestoreRevision !== getCookieRestoreRevision()) {
             cachedView.recycle()
             cachedView = null
@@ -1029,7 +1040,14 @@ export class ContentViewPool {
         try {
             const webContentsId = view.webContentsId
             view.cookieRestoreRevision = getCookieRestoreRevision()
-            await view.load(url, articleId, feedId, settings, isMobileUserAgentEnabled(), articleIndex)
+            let loadUrl = url
+            if (settings.fullContentInfo) {
+                loadUrl = await this.prepareFullContent(settings.fullContentInfo, settings)
+                view.isFullContentMode = true
+            } else {
+                view.isFullContentMode = false
+            }
+            await view.load(loadUrl, articleId, feedId, settings, isMobileUserAgentEnabled(), articleIndex)
             
             // IMPORTANT: Check if this view is still the active one!
             // User may have navigated to another article while we were loading
@@ -1263,7 +1281,7 @@ export class ContentViewPool {
         // Check if article is already in a view WITH FullContent mode
         // If it's cached but NOT in FullContent mode, we need to reload with extracted content
         const existingView = this.getViewByArticleId(articleId)
-        if (existingView && existingView.isFullContentMode && existingView.cookieRestoreRevision === getCookieRestoreRevision() && (existingView.status === 'ready' || existingView.status === 'loading')) {
+        if (existingView && existingView.isFullContentMode && existingView.loadedWithMobileMode === settings.mobileMode && existingView.cookieRestoreRevision === getCookieRestoreRevision() && (existingView.status === 'ready' || existingView.status === 'loading')) {
             // console.log(`[ContentViewPool] FullContent prefetch skip - already ${existingView.status}: ${articleId}`)
             // CRITICAL: Remove from pending set to prevent blocking future prefetches!
             this.pendingPrefetchArticleIds.delete(articleId)
@@ -1309,47 +1327,7 @@ export class ContentViewPool {
         
         try {
             freeView.cookieRestoreRevision = getCookieRestoreRevision()
-            // Step 1: Fetch the webpage
-            log.debug(`FullContent: fetching ${articleInfo.itemLink}`)
-            const html = await this.fetchWebpage(articleInfo.itemLink, !!settings.cookieUrl)
-            
-            // Step 2: Extract article content
-            log.debug(`FullContent: extracting content`)
-            const extracted = await extractFromHtml(html, articleInfo.itemLink)
-            
-            // Step 3: Use extracted content or fallback to RSS content
-            let contentToUse = extracted?.content || articleInfo.itemContent || ''
-            let titleToUse = extracted?.title || articleInfo.itemTitle
-            
-            // Step 4: Translate if source has translation enabled
-            if (articleInfo.translateTo) {
-                log.debug(`FullContent: translating to ${articleInfo.translateTo}`)
-                log.debug(`FullContent: contentToUse BEFORE length=${contentToUse.length}`)
-                try {
-                    // Translate title
-                    titleToUse = await translateText(titleToUse, articleInfo.translateTo)
-                    // Translate content (HTML-aware)
-                    contentToUse = await translateHtml(contentToUse, articleInfo.translateTo)
-                    log.debug(`FullContent: translation complete, length=${contentToUse.length}`)
-                } catch (translationError) {
-                    log.error(`FullContent: translation failed:`, translationError)
-                    // Keep original content on translation error
-                }
-            }
-            
-            // Step 5: Generate HTML data URL
-            const dataUrl = generateFullContentHtml({
-                title: titleToUse,
-                date: new Date(articleInfo.itemDate),
-                content: contentToUse,
-                baseUrl: articleInfo.itemLink,
-                textDir: textDirToString(articleInfo.textDir),
-                fontSize: articleInfo.fontSize,
-                fontFamily: articleInfo.fontFamily,
-                locale: articleInfo.locale,
-                extractorTitle: titleToUse,
-                extractorDate: extracted?.published ? new Date(extracted.published) : undefined
-            })
+            const dataUrl = await this.prepareFullContent(articleInfo, settings)
             
             log.debug(`FullContent: loading extracted content for ${articleId.substring(0, 8)}`)
             
@@ -1412,6 +1390,40 @@ export class ContentViewPool {
             })
             
             request.end()
+        })
+    }
+
+    /**
+     * Shared FullContent preparation used by prefetch and direct navigation.
+     * Fetches with the feed's cookie session, extracts, translates, and generates the final data URL.
+     */
+    private async prepareFullContent(articleInfo: FullContentArticleInfo, settings: NavigationSettings): Promise<string> {
+        const html = await this.fetchWebpage(articleInfo.itemLink, !!settings.cookieUrl)
+        const extracted = await extractFromHtml(html, articleInfo.itemLink)
+
+        let contentToUse = extracted?.content || articleInfo.itemContent || ""
+        let titleToUse = extracted?.title || articleInfo.itemTitle
+
+        if (articleInfo.translateTo) {
+            try {
+                titleToUse = await translateText(titleToUse, articleInfo.translateTo)
+                contentToUse = await translateHtml(contentToUse, articleInfo.translateTo)
+            } catch (error) {
+                log.error(`FullContent translation failed for ${articleInfo.articleId.substring(0, 8)}:`, error)
+            }
+        }
+
+        return generateFullContentHtml({
+            title: titleToUse,
+            date: new Date(articleInfo.itemDate),
+            content: contentToUse,
+            baseUrl: articleInfo.itemLink,
+            textDir: textDirToString(articleInfo.textDir as TextDirection),
+            fontSize: articleInfo.fontSize,
+            fontFamily: articleInfo.fontFamily,
+            locale: articleInfo.locale,
+            extractorTitle: titleToUse,
+            extractorDate: extracted?.published ? new Date(extracted.published) : undefined
         })
     }
     
@@ -1540,7 +1552,7 @@ export class ContentViewPool {
         
         // Check if already cached
         const existingView = this.getViewByArticleId(articleId)
-        if (existingView && existingView.isFullContentMode && existingView.cookieRestoreRevision === getCookieRestoreRevision() && (existingView.status === 'ready' || existingView.status === 'loading')) {
+        if (existingView && existingView.isFullContentMode && existingView.loadedWithMobileMode === settings.mobileMode && existingView.cookieRestoreRevision === getCookieRestoreRevision() && (existingView.status === 'ready' || existingView.status === 'loading')) {
             this.pendingPrefetchArticleIds.delete(articleId)
             this.onPrefetchComplete(articleId)
             return
@@ -1583,42 +1595,7 @@ export class ContentViewPool {
         
         try {
             freeView.cookieRestoreRevision = getCookieRestoreRevision()
-            // Same extraction logic as prefetchFullContent
-            log.debug(`FullContentById: fetching ${articleInfo.itemLink}`)
-            const html = await this.fetchWebpage(articleInfo.itemLink, !!settings.cookieUrl)
-            
-            log.debug(`FullContentById: extracting content`)
-            const extracted = await extractFromHtml(html, articleInfo.itemLink)
-            
-            // Use extracted content or fallback to RSS content
-            let contentToUse = extracted?.content || articleInfo.itemContent || ''
-            let titleToUse = extracted?.title || articleInfo.itemTitle
-            
-            // Apply translation if configured
-            if (articleInfo.translateTo) {
-                log.debug(`FullContentById: translating to ${articleInfo.translateTo}`)
-                try {
-                    titleToUse = await translateText(titleToUse, articleInfo.translateTo)
-                    contentToUse = await translateHtml(contentToUse, articleInfo.translateTo)
-                    log.debug(`FullContentById: translation complete`)
-                } catch (translationError) {
-                    log.error(`FullContentById: translation failed:`, translationError)
-                    // Keep original content on translation error
-                }
-            }
-            
-            const dataUrl = generateFullContentHtml({
-                title: titleToUse,
-                date: new Date(articleInfo.itemDate),
-                content: contentToUse,
-                baseUrl: articleInfo.itemLink,
-                textDir: textDirToString(articleInfo.textDir),
-                fontSize: articleInfo.fontSize,
-                fontFamily: articleInfo.fontFamily,
-                locale: articleInfo.locale,
-                extractorTitle: titleToUse,
-                extractorDate: extracted?.published ? new Date(extracted.published) : undefined
-            })
+            const dataUrl = await this.prepareFullContent(articleInfo, settings)
             
             log.debug(`FullContentById: loading extracted content for ${articleId.substring(0, 8)}`)
             
@@ -3466,10 +3443,16 @@ export class ContentViewPool {
         // Get emulated viewport info
         ipcMain.on("cvp-get-emulated-viewport-info", (event) => {
             const factor = 1.0 + (this.cssZoomLevel * 0.1)
+            const activeView = this.getActiveView()
+            const bounds = activeView?.view?.getBounds()
+            const viewportWidth = this.mobileMode ? 767 : Math.round((bounds?.width || 1440) / factor)
+            const viewportHeight = this.mobileMode
+                ? Math.round(bounds?.height || 900)
+                : Math.round((bounds?.height || 900) / factor)
             event.returnValue = {
                 zoomPercent: Math.round(factor * 100),
-                viewportWidth: Math.round(1440 / factor),
-                viewportHeight: Math.round(900 / factor),
+                viewportWidth,
+                viewportHeight,
                 mobileMode: this.mobileMode
             }
         })
@@ -3477,10 +3460,16 @@ export class ContentViewPool {
         // Sync channel for settings.ts (bridges/settings.ts uses this)
         ipcMain.on("get-emulated-viewport-info", (event) => {
             const factor = 1.0 + (this.cssZoomLevel * 0.1)
+            const activeView = this.getActiveView()
+            const bounds = activeView?.view?.getBounds()
+            const viewportWidth = this.mobileMode ? 767 : Math.round((bounds?.width || 1440) / factor)
+            const viewportHeight = this.mobileMode
+                ? Math.round(bounds?.height || 900)
+                : Math.round((bounds?.height || 900) / factor)
             event.returnValue = {
                 zoomPercent: Math.round(factor * 100),
-                viewportWidth: Math.round(1440 / factor),
-                viewportHeight: Math.round(900 / factor),
+                viewportWidth,
+                viewportHeight,
                 scale: factor,
                 mobileMode: this.mobileMode
             }

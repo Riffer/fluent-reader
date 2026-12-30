@@ -22,6 +22,20 @@ export interface NavigationSettings {
     mobileMode: boolean      // Whether Mobile Mode is enabled
     showZoomOverlay: boolean // Whether to show zoom overlay
     cookieUrl?: string       // Original article URL when cookie persistence is enabled
+    fullContentInfo?: FullContentNavigationInfo
+}
+
+export interface FullContentNavigationInfo {
+    articleId: string
+    itemLink: string
+    itemContent: string
+    itemTitle: string
+    itemDate: number
+    textDir: number
+    fontSize: number
+    fontFamily: string
+    locale: string
+    translateTo?: string
 }
 
 /**

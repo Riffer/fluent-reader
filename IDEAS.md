@@ -78,18 +78,18 @@ Für FullContent-Modus existieren zwei separate Implementierungen:
 
 ### Arrow-Keys bei Artikelwechsel: Event-Blocking in ContentView (30.12.2025)
 
-**Problem:**
-Beim Umschalten zum nächsten Artikel via "Cursor Rechts" wird die Taste auch in dem Artikel ausgewertet und führt zum 'Rucken' bevor der nächste Artikel sichtbar wird.
+**Status:** ✅ Implementiert
 
-**Ursache:**
-1. User drückt "Pfeil rechts" 
-2. `before-input-event` in ContentView feuert
-3. Event wird an Renderer weitergeleitet (`content-view-input`)
-4. **GLEICHZEITIG**: Webseite erhält das Event und scrollt horizontal
-5. Renderer verarbeitet das Event und wechselt zum nächsten Artikel
-6. → Der alte Artikel hat bereits gescrollt (sichtbarer "Ruck")
+Die aktuelle Implementierung adressiert das Problem in `src/main/content-view-pool.ts`:
 
-**Mögliche Lösungen:**
+- Nur `keyDown`-Events werden ausgewertet; `keyUp` wird nicht weitergeleitet.
+- `ArrowLeft` und `ArrowRight` werden nur für aktive Views verarbeitet.
+- Events aus Hintergrund-Views werden zur aktiven View zurückgeführt.
+- In Video-Fullscreen werden `ArrowLeft`/`ArrowRight` an den Player weitergegeben.
+- Im Input-Modus werden normale Tasteneingaben nicht blockiert; nur `Escape` und `Ctrl+I` werden abgefangen.
+- `ArrowUp` und `ArrowDown` werden bewusst nicht geblockt und bleiben für normales Seiten-Scrolling verfügbar.
+
+Die folgenden Alternativen dokumentieren die bei der Umsetzung bewerteten Ansätze:
 
 **Option A: Event blockieren + weiterleiten**
 ```typescript
@@ -133,11 +133,8 @@ Blockiere nur `ArrowLeft`/`ArrowRight` (Artikelwechsel), und nur wenn keine Modi
 
 **Risiko:** Seiten mit horizontalem Scroll (Bildergalerien) funktionieren nicht mehr mit Pfeiltasten.
 
-**Mitigation:** Der `Input Mode` (für Login-Formulare etc.) könnte auch das Blockieren deaktivieren - aber das erfordert, dass der Main-Prozess den Zustand kennt (IPC von Renderer zu Main).
+**Mitigation:** Der Input-Modus ist über IPC mit dem Main-Prozess synchronisiert und deaktiviert das Blockieren für normale Eingaben.
 
----
-
-   - In `componentDidUpdate` in Article auf Redux-Änderungen reagieren und Event dispatchen
 ---
 
 ### Overlay-Menü Performance: Alternativen zum Screenshot-Workaround (27.12.2025)
@@ -223,25 +220,16 @@ parentWindow.contentView.addChildView(menuView, 1)    // index bestimmt Z-Order
 ---
 
 ### Auto-Refresh nach Aufwachen aus Suspend (16.12.2025)
-**Beschreibung:** Wenn das Gerät aus dem Suspend/Sleep aufwacht, soll die App automatisch eine Aktualisierung aller Feeds durchführen.
+**Status:** ✅ Implementiert
 
-**Technische Umsetzung:**
-- Electron bietet `powerMonitor.on('resume', callback)` Event
-- In `src/electron.ts` oder `src/main/window.ts` registrieren
-- IPC-Message an Renderer senden, der dann `fetchItems()` auslöst
-- Optional: Konfigurierbar in Settings (an/aus)
+In `src/electron.ts` registriert `powerMonitor.on("resume")` einen Resume-Handler:
 
-**Beispiel-Code:**
-```typescript
-import { powerMonitor } from 'electron'
+- P2P wird über `onSystemResume()` sofort neu angekündigt.
+- Der Main Process sendet `power-resume` an den Renderer.
+- Der Renderer löst den Feed-Refresh über die bestehende Resume-Logik aus.
+- Suspend wird ebenfalls behandelt: P2P sendet dabei ein Goodbye-Signal über `onSystemSuspend()`.
 
-powerMonitor.on('resume', () => {
-    // Notify renderer to refresh feeds
-    mainWindow?.webContents.send('power-resume')
-})
-```
-
-**Status:** 📋 Geplant
+Eine separate Ein/Aus-Einstellung für den Resume-Refresh ist derzeit nicht vorhanden.
 
 ---
 
@@ -300,7 +288,7 @@ Die App verwendet jetzt **nur noch SQLite** als Datenbank:
 - [x] Alle CRUD-Operationen laufen über SQLite
 - [x] Feed löschen funktioniert korrekt (CASCADE Delete)
 - [ ] Lovefield-Code entfernen (später, für Migration alter Nutzer behalten)
-- [ ] P2P-Feeds in UI anzeigen (nächster Schritt)
+- [x] P2P-Feeds in der UI anzeigen
 
 ### Detaillierter Migrationsplan (14.12.2025)
 
@@ -427,20 +415,23 @@ Ermöglicht das Teilen von Artikellinks zwischen Fluent Reader Instanzen im loka
 
 #### 2. Feed-Information beim Teilen mitgeben
 
-**Status:** 🔶 Teilweise implementiert (v1.1.10) - Feed-Info wird übertragen, UI fehlt noch
+**Status:** 🔶 Teilweise implementiert (v1.1.10)
 
 **Problem:**
-Aktuell wird nur der Artikel-Link und Titel übermittelt, nicht aber der zugehörige Feed.
+Artikel werden zusammen mit optionaler Feed-Information übermittelt.
 
 **Anforderung:**
 - ✅ Feed-URL, Feed-Name und Feed-Icon werden mit übertragen
-- [ ] Empfänger soll die Möglichkeit haben, den Feed als neuen Feed anzulegen
-- [ ] Dialog beim Empfänger: "Artikel von [Feed-Name] empfangen. Feed abonnieren?"
-- [ ] Prüfung ob Feed bereits abonniert ist
+- ✅ Empfangene Artikel werden in einem P2P-Feed gespeichert
+- ✅ Bestehende P2P-Feeds können über das Kontextmenü in aktive Feeds umgewandelt werden
+- [ ] Zusätzlicher Dialog beim Empfang: "Artikel von [Feed-Name] empfangen. Feed abonnieren?"
+- [ ] Prüfung ob der Originalfeed bereits direkt abonniert ist
 
 **Umsetzung:**
 - [x] `ShareMessage` erweitern um `feedUrl`, `feedName`, `feedIconUrl`
-- [ ] UI beim Empfänger für Feed-Subscription-Option
+- [x] P2P-Feed beim Empfang automatisch anlegen oder wiederverwenden
+- [x] Feed-Abonnement über das Feed-Kontextmenü anbieten
+- [ ] Zusätzliches Direkt-Abonnement über einen Empfangsdialog
 - [ ] Prüfung ob Feed bereits abonniert ist
 
 #### ~~3. Offline-Queue für nicht erreichbare Peers~~
@@ -463,30 +454,17 @@ Wenn der Peer nicht verfügbar ist, geht der geteilte Link verloren.
 
 #### 4. Geteilte Artikel als künstlicher Feed
 
-**Problem:**
-Geteilte Artikel sind nach App-Neustart nicht mehr verfügbar (nur in der Notification Bell während der Session).
+**Status:** ✅ Implementiert
 
-**Anforderung (zu diskutieren):**
-- Geteilte Artikel könnten in einen eigenen "künstlichen" Feed aufgenommen werden
-- Ermöglicht späteres Lesen auch nach Neustarts
-- Dieselben Methoden wie für normale Feeds verwendbar (Markieren, Favoriten, etc.)
+**Problem (behoben):**
+Geteilte Artikel werden jetzt in SQLite persistiert und in P2P-Feeds angezeigt.
 
-**Vorteile:**
-- Konsistente UX mit normalen Artikeln
-- Persistenz über Sessions hinweg
-- Alle Feed-Funktionen nutzbar (Read/Unread, Star, etc.)
-
-**Nachteile/Offene Fragen:**
-- Wie wird der "P2P Shared" Feed erstellt/verwaltet?
-- Soll es einen Feed pro Peer geben oder einen gemeinsamen?
-- Wie werden Duplikate behandelt (gleicher Artikel von mehreren Peers)?
-- Soll der Feed automatisch erstellt werden oder manuell aktivierbar?
-
-**Mögliche Umsetzung:**
-- [ ] Spezieller Feed-Typ `type: "p2p-shared"` oder `virtual: true`
-- [ ] Automatische Erstellung beim ersten empfangenen Artikel
-- [ ] Gruppierung: Ein Feed "P2P Geteilt" oder pro Peer "Von [Name]"
-- [ ] Items werden in SQLite gespeichert wie normale Artikel
+**Umsetzung:**
+- [x] Spezieller Feed-Typ über `serviceRef = "p2p-shared"`
+- [x] Automatische Erstellung beim ersten empfangenen Artikel
+- [x] Gemeinsame P2P-Gruppe für passive P2P-Feeds
+- [x] Items werden in SQLite als normale Artikel gespeichert
+- [x] P2P-Feed kann über das Kontextmenü zu einem aktiven Feed konvertiert werden
 
 #### ~~5. Artikel-Modus beim Teilen mitgeben~~ ✅ Erledigt
 
@@ -503,6 +481,8 @@ Geteilte Artikel sind nach App-Neustart nicht mehr verfügbar (nur in der Notifi
 
 #### 6. System-Events nutzen (Sleep/Resume)
 
+**Status:** ✅ Implementiert
+
 **Problem:**
 Wenn das System in Sleep/Hibernate geht, erfahren die Peers davon erst durch den 30s Heartbeat-Timeout. Beim Aufwachen dauert es bis zu 10s bis der nächste Heartbeat gesendet wird.
 
@@ -512,10 +492,11 @@ Wenn das System in Sleep/Hibernate geht, erfahren die Peers davon erst durch den
 - **Bonus**: Beim Aufwachen auch Feed-Aktualisierung triggern (je nach Einstellung)
 
 **Umsetzung:**
-- [ ] `powerMonitor.on("suspend")` → `shutdownP2P()` aufrufen (Goodbye senden)
-- [ ] `powerMonitor.on("resume")` → Sofort UDP-Discovery und Heartbeat senden
-- [ ] `powerMonitor.on("resume")` → Pending Shares für wieder erreichbare Peers verarbeiten
-- [ ] Optional: Feed-Refresh bei Resume (wenn Auto-Refresh aktiviert ist)
+- [x] `powerMonitor.on("suspend")` → Goodbye an Peers senden
+- [x] `powerMonitor.on("resume")` → Sofort UDP-Discovery und Heartbeat senden
+- [x] `powerMonitor.on("resume")` → Pending Shares für wieder erreichbare Peers verarbeiten
+- [x] Feed-Refresh bei Resume an den Renderer senden
+- [ ] Optional: Feed-Refresh in eine Setting-Option aufnehmen
 - [ ] Beachten: Bei `suspend` ist die Zeit sehr knapp (wenige ms)
 
 **Electron API:**
