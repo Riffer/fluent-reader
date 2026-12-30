@@ -6,6 +6,16 @@ Based on the original [Fluent Reader v1.1.4](https://github.com/yang991178/fluen
 
 ---
 
+## [1.4.44] - 2026-12-30
+
+### Changed
+- Use a shared FullContent extraction pipeline for direct navigation and prefetching.
+
+### Fixed
+- Apply the mobile viewport independently of Visual Zoom and compensate its height for zoom.
+
+---
+
 ## [1.4.43] - 2026-12-30
 
 ### Changed

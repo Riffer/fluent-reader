@@ -20,7 +20,7 @@ import {
     TranslationMode,
 } from "../scripts/models/source"
 import { shareSubmenu } from "./context-menu"
-import { platformCtrl, decodeFetchResponse } from "../scripts/utils"
+import { platformCtrl } from "../scripts/utils"
 import { getYouTubeVideoId } from "../scripts/youtube"
 import { getPeerTubeEmbedUrl } from "../scripts/peertube"
 import { P2PShareDialog } from "./p2p-share-dialog-lan"
@@ -582,12 +582,27 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             : url;
         const effectiveUrl = this.applyTranslationModeToUrl(targetUrl);
         
-        const settings = {
-            ...this.getNavigationSettings(),
-            cookieUrl: this.props.source.persistCookies ? this.props.item.link : undefined
-        };
         const { articleIndex = -1, listLength = 0, feedId = null, menuKey = null } = this.props;
         const artId = articleId || String(this.props.item?._id) || 'unknown';
+
+        const settings = {
+            ...this.getNavigationSettings(),
+            cookieUrl: this.props.source.persistCookies ? this.props.item.link : undefined,
+            fullContentInfo: this.isFullContentMode ? {
+                articleId: artId,
+                itemLink: this.props.item.link,
+                itemContent: this.props.item.content || "",
+                itemTitle: this.props.item.title || "",
+                itemDate: this.props.item.date instanceof Date
+                    ? this.props.item.date.getTime()
+                    : new Date(this.props.item.date).getTime(),
+                textDir: this.props.source.textDir || 0,
+                fontSize: window.settings.getFontSize(),
+                fontFamily: window.settings.getFont(),
+                locale: this.props.locale,
+                translateTo: this.props.source.translateTo || undefined
+            } : undefined
+        };
         const sourceId = this.props.source?.sid ?? null;  // Current feed group/view ID
         
         console.log(`[Article] Pool navigate: ${artId} (${articleIndex}/${listLength})${url !== effectiveUrl ? ' [GoogleTranslate]' : ''}`);
@@ -747,8 +762,10 @@ class Article extends React.Component<ArticleProps, ArticleState> {
             // Webpage mode: Navigate to URL
             const targetUrl = this.props.item.link;
             this.navigateToContent(targetUrl);
+        } else if (contentMode === SourceOpenTarget.FullContent) {
+            this.navigateToContent(this.props.item.link);
         } else {
-            // Local (RSS) or FullContent mode: Load HTML directly
+            // Local (RSS) mode: Load HTML directly
             const htmlDataUrl = this.articleView();
             this.navigateToContent(htmlDataUrl);
         }
@@ -1638,6 +1655,11 @@ a:hover { text-decoration: underline; }
                 requestAnimationFrame(() => {
                     if (this.isWebpageMode) {
                         this.navigateToContent(this.props.item.link);
+                    } else if (this.isFullContentMode) {
+                        if (!this.state.fullContent) {
+                            this.setState({ fullContent: this.props.item.content || " " });
+                        }
+                        this.navigateToContent(this.props.item.link);
                     } else {
                         this.navigateToContent(this.articleView());
                     }
@@ -2427,8 +2449,6 @@ a:hover { text-decoration: underline; }
         if (window.contentViewPool) {
             this.setState({ loaded: false, error: false })
             window.contentViewPool.reload()
-        } else if (this.isFullContentMode) {
-            this.loadFull()
         }
     }
 
@@ -2467,7 +2487,7 @@ a:hover { text-decoration: underline; }
         
         // Load full content if needed
         if (this.isFullContentMode && !this.state.fullContent) {
-            this.loadFull()
+            this.initializeContentView()
         }
         
         // Keyboard state tracking for zoom
@@ -2589,7 +2609,7 @@ a:hover { text-decoration: underline; }
             }, () => {
                 if (newContentMode === SourceOpenTarget.FullContent) {
                     this.setState({ isLoadingFull: true })
-                    this.loadFull()
+                    this.initializeContentView()
                 } else if (newContentMode === SourceOpenTarget.Webpage) {
                     // For webpage mode - Navigate to URL (Pool)
                     const targetUrl = this.props.item.link;
@@ -3320,8 +3340,8 @@ a:hover { text-decoration: underline; }
                     const feedId = sourceSnapshot?.sid?.toString() || null;
                     window.contentViewPool.invalidatePrefetchForFeed(feedId, 'openTarget');
                 }
-                // Load and extract full content
-                this.loadFull()
+                // Navigate through the pool so prefetched or on-demand FullContent is reused
+                this.initializeContentView()
                 
                 // Clear toggle flag after a short delay to allow Redux updates to settle
                 setTimeout(() => { this._isTogglingMode = false; }, 500);
@@ -3332,8 +3352,16 @@ a:hover { text-decoration: underline; }
         }
     }
     loadFull = async () => {
+        // FullContent extraction is now owned by ContentViewPool. This compatibility
+        // entry point only ensures the pool initializes and never fetches in the renderer.
         if (!this._isMounted) return
+        this.initializeContentView()
+        return
+    }
 
+        /*
+           Legacy renderer implementation is retained temporarily for reference.
+           This block is unreachable and no longer contains an active FullContent path.
         if (this.hasVideoPreview(this.props.item, this.props.source)) {
             this.setState({
                 fullContent: this.props.item.content || " ",
@@ -3660,6 +3688,7 @@ a:hover { text-decoration: underline; }
     }
 
     // Prepend feed summary/teaser to extracted article for context
+    */
     private prependFeedSummary = (extractedContent: string, extractorTitle?: string): string => {
         try {
             const feedContent = this.props.item.content
@@ -4390,7 +4419,7 @@ window.__articleData = ${JSON.stringify({
             </Stack>
             {/* Use ContentView (WebContentsView) for ALL article display modes */}
             {/* Show placeholder when: content is ready (Local, FullContent with content, or Webpage) */}
-            {(this.isLocalMode || (this.isFullContentMode && this.state.fullContent) || this.isWebpageMode) ? (
+            {(this.isLocalMode || this.isFullContentMode || this.isWebpageMode) ? (
                 <div
                     id="article-contentview-placeholder"
                     className={this.state.error ? "error" : ""}

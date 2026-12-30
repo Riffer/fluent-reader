@@ -35,6 +35,20 @@ export interface NavigationSettings {
     mobileMode: boolean      // Whether Mobile Mode is enabled
     showZoomOverlay: boolean // Whether to show zoom overlay
     cookieUrl?: string       // Original article URL when cookie persistence is enabled
+    fullContentInfo?: FullContentArticleInfo
+}
+
+export interface FullContentArticleInfo {
+    articleId: string
+    itemLink: string
+    itemContent: string
+    itemTitle: string
+    itemDate: number
+    textDir: number
+    fontSize: number
+    fontFamily: string
+    locale: string
+    translateTo?: string
 }
 
 /**
@@ -493,6 +507,11 @@ export class CachedContentView {
         const zoomLevel = Math.round((settings.zoomFactor - 1.0) / 0.1)
         this._visualZoomLevel = zoomLevel
         this._cssZoomLevel = zoomLevel  // Also set CSS zoom level for get-css-zoom-level IPC
+        try {
+            this._view.webContents.send('set-mobile-mode', settings.mobileMode)
+        } catch (error) {
+            // Ignore if preload IPC is not ready yet
+        }
         
         // console.log(`[CachedContentView:${this.id}] Load settings: visualZoom=${settings.visualZoom}, zoomLevel=${zoomLevel}, mobileMode=${settings.mobileMode}`)
         
@@ -784,7 +803,7 @@ export class CachedContentView {
             // Re-apply Device Emulation when bounds change (if visual zoom is enabled)
             // This is necessary because Device Emulation uses a fixed viewport size
             // that must match the actual view bounds for proper rendering
-            if (this._visualZoomEnabled && this._status === 'ready' && !this._videoFullscreenActive) {
+            if ((this._visualZoomEnabled || this._mobileMode) && this._status === 'ready' && !this._videoFullscreenActive) {
                 const scale = 1.0 + (this._visualZoomLevel * 0.1)
                 this.applyDeviceEmulation(Math.max(0.25, Math.min(5.0, scale)))
             }
@@ -1092,7 +1111,7 @@ export class CachedContentView {
         if (isFullscreen) {
             // Disable Device Emulation to let video take full screen
             this._view.webContents.disableDeviceEmulation()
-        } else if (this._visualZoomEnabled && this._status === 'ready') {
+        } else if ((this._visualZoomEnabled || this._mobileMode) && this._status === 'ready') {
             // Restore Device Emulation when exiting fullscreen
             const scale = 1.0 + (this._visualZoomLevel * 0.1)
             const clampedScale = Math.max(0.25, Math.min(5.0, scale))
@@ -1119,7 +1138,7 @@ export class CachedContentView {
         
         // Apply Device Emulation with new scale - only if ready AND not in video fullscreen
         // For empty/loading views, it will be applied at dom-ready
-        if (this._visualZoomEnabled && this._status === 'ready' && !this._videoFullscreenActive) {
+        if ((this._visualZoomEnabled || this._mobileMode) && this._status === 'ready' && !this._videoFullscreenActive) {
             this.applyDeviceEmulation(clampedScale)
         }
         
@@ -1168,9 +1187,13 @@ export class CachedContentView {
         if (this._mobileMode) {
             // Mobile Mode: Use fixed mobile width
             // Scale = (actualWidth / mobileWidth) * zoomScale
-            // This makes the 767px viewport fill the actual view width, then applies zoom
+            // This makes the 767px viewport fill the actual view width, then applies zoom.
+            // Compensate the emulated height for width fit and zoom so 100vh/window.innerHeight
+            // continue to represent the actual view height.
             viewWidth = CachedContentView.MOBILE_VIEWPORT_WIDTH
-            viewHeight = Math.round(actualHeight * (CachedContentView.MOBILE_VIEWPORT_WIDTH / actualWidth))
+            viewHeight = Math.max(1, Math.round(
+                actualHeight * (CachedContentView.MOBILE_VIEWPORT_WIDTH / actualWidth) / zoomScale
+            ))
             
             // Calculate scale: first scale mobile viewport to fit actual width, then apply zoom
             const mobileToActualScale = actualWidth / CachedContentView.MOBILE_VIEWPORT_WIDTH
@@ -1229,6 +1252,7 @@ export class CachedContentView {
     setMobileMode(enabled: boolean): void {
         const wasEnabled = this._mobileMode
         this._mobileMode = enabled
+        this._loadedWithMobileMode = enabled
         
         // console.log(`[CachedContentView:${this.id}] setMobileMode: ${wasEnabled} -> ${enabled}, status=${this._status}`)
         
@@ -1236,10 +1260,14 @@ export class CachedContentView {
             return
         }
         
-        // If visual zoom is enabled and view is ready, re-apply emulation with new viewport
-        if (this._visualZoomEnabled && this._status === 'ready') {
-            const scale = 1.0 + (this._visualZoomLevel * 0.1)
-            this.applyDeviceEmulation(Math.max(0.25, Math.min(5.0, scale)))
+        // Re-apply or remove emulation independently from Visual Zoom
+        if (this._status === 'ready') {
+            if (enabled || this._visualZoomEnabled) {
+                const scale = 1.0 + (this._visualZoomLevel * 0.1)
+                this.applyDeviceEmulation(Math.max(0.25, Math.min(5.0, scale)))
+            } else if (wasEnabled) {
+                this._view.webContents.disableDeviceEmulation()
+            }
         }
         
         // Notify preload about mobile mode change
@@ -1306,8 +1334,13 @@ export class CachedContentView {
                 const scale = 1.0 + (this._visualZoomLevel * 0.1)
                 this.applyDeviceEmulation(Math.max(0.25, Math.min(5.0, scale)))
             } else if (!enabled && wasEnabled) {
-                // Just disabled - disable Device Emulation
-                this._view.webContents.disableDeviceEmulation()
+                // If Mobile Mode is still active, keep emulation for the mobile viewport
+                if (this._mobileMode) {
+                    const scale = 1.0 + (this._visualZoomLevel * 0.1)
+                    this.applyDeviceEmulation(Math.max(0.25, Math.min(5.0, scale)))
+                } else {
+                    this._view.webContents.disableDeviceEmulation()
+                }
             }
         }
         
@@ -1355,10 +1388,15 @@ export class CachedContentView {
                 
                 // Apply Device Emulation if Visual Zoom is enabled
                 // This must happen after content loads to avoid crashes
-                if (this._visualZoomEnabled) {
+                if (this._visualZoomEnabled || this._mobileMode) {
                     const scale = 1.0 + (this._visualZoomLevel * 0.1)
                     // console.log(`[CachedContentView:${this.id}] Applying Visual Zoom on dom-ready: scale=${scale}`)
                     this.applyDeviceEmulation(Math.max(0.25, Math.min(5.0, scale)))
+                }
+                try {
+                    this._view.webContents.send('set-mobile-mode', this._mobileMode)
+                } catch (error) {
+                    // Ignore if preload IPC is not ready yet
                 }
                 
                 // Inject necessary scripts
